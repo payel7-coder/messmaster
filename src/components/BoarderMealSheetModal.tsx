@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Boarder, DailyMealLog, MessSettings, MonthReport } from '../types';
 import { formatReadableMonth, compareBoardersByRoom } from '../utils';
+import { getMealSheetDisplayNote } from '../utils';
 import { generateBoardersMealSheetPdf } from '../utils/pdfGenerator';
 
 interface BoarderMealSheetModalProps {
@@ -115,13 +116,14 @@ export default function BoarderMealSheetModal({
     return dateStrings
       .map((dateStr, idx) => {
         const log = mealLogs.find(l => l.date === dateStr);
-        if (log?.note?.trim()) {
-          return { day: dayNumbers[idx], note: log.note.trim() };
+        const cleanNote = getMealSheetDisplayNote(log?.note, dateStr, settings, boarders);
+        if (cleanNote) {
+          return { day: dayNumbers[idx], note: cleanNote };
         }
         return null;
       })
       .filter((item): item is { day: number; note: string } => item !== null);
-  }, [dateStrings, dayNumbers, mealLogs]);
+  }, [dateStrings, dayNumbers, mealLogs, settings, boarders]);
 
   if (!isOpen) return null;
 

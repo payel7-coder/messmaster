@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, BoarderSummary } from '../types';
-import { formatReadableDate, formatReadableMonth, compareBoardersByRoom } from '../utils';
+import { formatReadableDate, formatReadableMonth, compareBoardersByRoom, getMealSheetDisplayNote } from '../utils';
 import { NOTO_SANS_BENGALI_REGULAR, NOTO_SANS_BENGALI_BOLD } from './bengaliFontData';
 import { shapeBengaliText, shapeBengaliTableData } from './bengaliShaper';
 
@@ -1119,7 +1119,8 @@ export function generateBoardersMealSheetPdf(
   const notedDays = dateStrings
     .map((dateStr, idx) => {
       const log = mealLogs.find(l => l.date === dateStr);
-      return log?.note?.trim() ? `Day ${dayNumbers[idx]}: ${log.note.trim()}` : null;
+      const cleanNote = getMealSheetDisplayNote(log?.note, dateStr, settings, boarders);
+      return cleanNote ? `Day ${dayNumbers[idx]}: ${cleanNote}` : null;
     })
     .filter(Boolean);
 

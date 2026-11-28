@@ -20,8 +20,8 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { Boarder, DailyMealLog, MessSettings, BreakfastFineRecord } from '../types';
-import { formatReadableDate, formatReadableMonth, getDatesInMonth, didBoarderEatBreakfast, getBreakfastMealCount, getBoarderMealBreakdown } from '../utils';
-import { syncMealLogToFirestore, syncSettingsToFirestore } from '../services/firestoreService';
+import { formatReadableDate, formatReadableMonth, getDatesInMonth, didBoarderEatBreakfast, getBreakfastMealCount, getBoarderMealBreakdown, stripBreakfastFineFromNote } from '../utils';
+import { syncMealLogToFirestore, deleteMealLogFromFirestore, syncSettingsToFirestore } from '../services/firestoreService';
 
 interface BreakfastAuditModalProps {
   isOpen: boolean;
@@ -360,16 +360,33 @@ export default function BreakfastAuditModal({
       const curMeals = targetLog.meals[fine.boarderId] || 0;
       const revisedMeals = Math.max(0, Number((curMeals - fine.fineMeals).toFixed(2)));
       const updatedMeals = { ...targetLog.meals, [fine.boarderId]: revisedMeals };
+      if (revisedMeals === 0) {
+        const bBreakdown = targetLog.mealBreakdown?.[fine.boarderId];
+        const hasRealBreakdown = bBreakdown && (bBreakdown.breakfast > 0 || bBreakdown.lunch > 0 || bBreakdown.dinner > 0);
+        if (!hasRealBreakdown) {
+          delete updatedMeals[fine.boarderId];
+        }
+      }
+
+      const cleanedNote = stripBreakfastFineFromNote(targetLog.note, boarderName, fine.fineMeals);
+      const hasAnyMealsLeft = Object.values(updatedMeals).some(v => Number(v) > 0);
       const nowIso = new Date().toISOString();
 
-      const updatedLog: DailyMealLog = {
-        ...targetLog,
-        meals: updatedMeals,
-        updatedAt: nowIso
-      };
+      if (!hasAnyMealsLeft && !cleanedNote) {
+        setMealLogs(prev => prev.filter(l => l.date !== fineDate));
+        deleteMealLogFromFirestore(fineDate);
+      } else {
+        const { note: _oldNote, ...logWithoutNote } = targetLog;
+        const updatedLog: DailyMealLog = {
+          ...logWithoutNote,
+          meals: updatedMeals,
+          ...(cleanedNote ? { note: cleanedNote } : {}),
+          updatedAt: nowIso
+        };
 
-      setMealLogs(prev => prev.map(l => l.date === fineDate ? updatedLog : l));
-      syncMealLogToFirestore(updatedLog);
+        setMealLogs(prev => prev.map(l => l.date === fineDate ? updatedLog : l));
+        syncMealLogToFirestore(updatedLog);
+      }
     }
 
     // Remove from settings

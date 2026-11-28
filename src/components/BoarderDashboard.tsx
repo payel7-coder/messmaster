@@ -27,7 +27,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { Boarder, Deposit, DailyMealLog, MonthReport, BoarderSummary, MessSettings, BazaarCost, MiscellaneousCosts } from '../types';
-import { formatReadableDate, formatReadableMonth, didBoarderEatBreakfast, getDatesInMonth, getBoarderMealBreakdown } from '../utils';
+import { formatReadableDate, formatReadableMonth, didBoarderEatBreakfast, getDatesInMonth, getBoarderMealBreakdown, getMealSheetDisplayNote } from '../utils';
 
 interface BoarderDashboardProps {
   boarder: Boarder;
@@ -99,7 +99,7 @@ export default function BoarderDashboard({
       count: log.meals[boarder.id] || 0,
       breakdown: log.mealBreakdown?.[boarder.id],
       ateBreakfast: didBoarderEatBreakfast(log, boarder.id),
-      note: log.note,
+      note: getMealSheetDisplayNote(log.note, log.date, settings, allBoarders),
     }))
     .sort((a, b) => b.date.localeCompare(a.date));
 
@@ -156,7 +156,7 @@ export default function BoarderDashboard({
       breakfastServings,
       lunch: breakdown.lunch,
       dinner: breakdown.dinner,
-      note: log?.note,
+      note: getMealSheetDisplayNote(log?.note, dateStr, settings, allBoarders),
       isToday: dateStr === todayIso,
     };
   });

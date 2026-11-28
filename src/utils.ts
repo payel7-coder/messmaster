@@ -317,3 +317,112 @@ export function compareBoardersByRoom(a: Boarder, b: Boarder): number {
 
   return a.name.localeCompare(b.name);
 }
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Removes a specific boarder's breakfast fine tag(s) from a DailyMealLog note
+ * when that meal fine is undone/revoked.
+ */
+export function stripBreakfastFineFromNote(
+  note: string | undefined,
+  boarderName: string,
+  fineMeals?: number
+): string | undefined {
+  if (!note || !note.trim()) return undefined;
+
+  let next = note;
+  const trimmedName = boarderName.trim();
+  const escapedName = escapeRegExp(trimmedName);
+
+  if (trimmedName) {
+    // 1. Remove single-fine tag: [Breakfast Fine: +2m for John]
+    if (fineMeals !== undefined) {
+      const exactSingleRegex = new RegExp(
+        `\\[Breakfast Fine:\\s*\\+?${escapeRegExp(String(fineMeals))}(?:\\.0+)?m\\s+for\\s+${escapedName}\\]`,
+        'gi'
+      );
+      next = next.replace(exactSingleRegex, '');
+    }
+    const anySingleForBoarderRegex = new RegExp(
+      `\\[Breakfast Fine:\\s*\\+?\\d+(?:\\.\\d+)?m\\s+for\\s+${escapedName}\\]`,
+      'gi'
+    );
+    next = next.replace(anySingleForBoarderRegex, '');
+
+    // 2. Remove entry from batch-fine tag: [Breakfast Fines: +2m (John), +1.5m (Jane)]
+    next = next.replace(/\[Breakfast Fines:\s*([^\]]*)\]/gi, (_match, inner: string) => {
+      const entries = inner
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const remaining = entries.filter((entry) => {
+        const boarderEntryMatch = entry.match(/^\+?\d+(?:\.\d+)?m\s*\((.+)\)$/i);
+        if (!boarderEntryMatch) return true;
+        return boarderEntryMatch[1].trim().toLowerCase() !== trimmedName.toLowerCase();
+      });
+
+      return remaining.length > 0 ? `[Breakfast Fines: ${remaining.join(', ')}]` : '';
+    });
+  }
+
+  const cleaned = next.replace(/\s{2,}/g, ' ').trim();
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+/**
+ * Returns the cleaned display note for Meal Sheet PDF / preview, stripping any
+ * breakfast fine note tags whose fine record is no longer active on that date.
+ */
+export function getMealSheetDisplayNote(
+  note: string | undefined,
+  dateStr: string,
+  settings?: MessSettings,
+  boarders?: Boarder[]
+): string | undefined {
+  if (!note || !note.trim()) return undefined;
+  if (!settings) return note.trim();
+
+  const activeFinesOnDate = (settings.breakfastFines || []).filter(
+    (f) => f.dateApplied === dateStr
+  );
+  const activeFinedNames = new Set(
+    activeFinesOnDate
+      .map((f) => boarders?.find((b) => b.id === f.boarderId)?.name?.trim().toLowerCase())
+      .filter((name): name is string => Boolean(name))
+  );
+
+  let next = note;
+
+  // Strip orphaned single-fine tags
+  next = next.replace(
+    /\[Breakfast Fine:\s*\+?\d+(?:\.\d+)?m\s+for\s+([^\]]+)\]/gi,
+    (fullMatch, rawName: string) => {
+      const name = rawName.trim().toLowerCase();
+      return activeFinedNames.has(name) ? fullMatch : '';
+    }
+  );
+
+  // Strip orphaned entries inside batch-fine tags
+  next = next.replace(/\[Breakfast Fines:\s*([^\]]*)\]/gi, (_fullMatch, inner: string) => {
+    const entries = inner
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const remaining = entries.filter((entry) => {
+      const boarderEntryMatch = entry.match(/^\+?\d+(?:\.\d+)?m\s*\((.+)\)$/i);
+      if (!boarderEntryMatch) return true;
+      return activeFinedNames.has(boarderEntryMatch[1].trim().toLowerCase());
+    });
+
+    return remaining.length > 0 ? `[Breakfast Fines: ${remaining.join(', ')}]` : '';
+  });
+
+  const cleaned = next.replace(/\s{2,}/g, ' ').trim();
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
