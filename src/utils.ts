@@ -1,4 +1,4 @@
-import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, BoarderSummary, SpecialMeal, MealBreakdown } from './types';
+import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, BoarderSummary, SpecialMeal, MealBreakdown, BoarderExtraBill } from './types';
 
 /**
  * Checks if a YYYY-MM-DD date string belongs to the active YYYY-MM month.
@@ -39,6 +39,11 @@ export function calculateReport(
   // Total special meals / feast cost for the month
   const totalSpecialMealCost = Number(
     monthSpecialMeals.reduce((sum, sm) => sum + (sm.totalCost || 0), 0).toFixed(2)
+  );
+
+  // Identify individual boarder extra bills / fines active in this month
+  const monthExtraBills: BoarderExtraBill[] = (settings.boarderExtraBills || []).filter(
+    eb => eb.month === activeMonth || isSameMonth(eb.date, activeMonth)
   );
 
   // 2. Filter and Sum Meals
@@ -124,7 +129,16 @@ export function calculateReport(
     });
 
     const specialMealCost = Number(boarderSpecialMealShare.toFixed(2));
-    const totalCost = Number((mealCost + share + specialMealCost).toFixed(2));
+
+    // Sum individual extra bills / fines assigned strictly to this boarder
+    const extraBillCost = Number(
+      monthExtraBills
+        .filter(eb => eb.boarderId === b.id)
+        .reduce((sum, eb) => sum + (Number(eb.amount) || 0), 0)
+        .toFixed(2)
+    );
+
+    const totalCost = Number((mealCost + share + specialMealCost + extraBillCost).toFixed(2));
     const totalDep = boarderDeposits[b.id] || 0;
     const balance = Number((totalDep - totalCost).toFixed(2));
 
@@ -136,22 +150,29 @@ export function calculateReport(
       mealCost,
       fixedCostShare: share,
       specialMealCost,
+      extraBillCost,
       totalCost,
       totalDeposit: totalDep,
       balance,
     };
   });
 
+  const totalExtraBills = Number(
+    boardersReport.reduce((sum, r) => sum + (r.extraBillCost || 0), 0).toFixed(2)
+  );
+
   return {
     month: activeMonth,
     totalMeals: Number(totalMeals.toFixed(1)),
     totalBazaarCost,
     totalSpecialMealCost,
+    totalExtraBills,
     mealRate,
     totalFixedCost,
     totalDeposits,
     boardersReport,
     specialMeals: monthSpecialMeals,
+    extraBills: monthExtraBills,
   };
 }
 

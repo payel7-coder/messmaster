@@ -100,7 +100,12 @@ export function generateMonthlyReportPdf(
   currentY += 3.5;
 
   const hasSpecialFeast = (report.totalSpecialMealCost || 0) > 0;
-  const grandTotalSpent = report.totalBazaarCost + report.totalFixedCost + (report.totalSpecialMealCost || 0);
+  const hasExtraBills = (report.totalExtraBills || 0) > 0;
+  const grandTotalSpent =
+    report.totalBazaarCost +
+    report.totalFixedCost +
+    (report.totalSpecialMealCost || 0) +
+    (report.totalExtraBills || 0);
 
   const kpis = [
     { label: shapeBengaliText('Total Meals Consumed'), value: shapeBengaliText(`${report.totalMeals.toFixed(1)} meals`) },
@@ -112,6 +117,10 @@ export function generateMonthlyReportPdf(
 
   if (hasSpecialFeast) {
     kpis.push({ label: shapeBengaliText('Special Feasts Total'), value: shapeBengaliText(`৳ ${(report.totalSpecialMealCost || 0).toLocaleString('en-IN')}`) });
+  }
+
+  if (hasExtraBills) {
+    kpis.push({ label: shapeBengaliText('Individual Extra Bills / Fines'), value: shapeBengaliText(`৳ ${(report.totalExtraBills || 0).toLocaleString('en-IN')}`) });
   }
 
   kpis.push({ label: shapeBengaliText('Total Cash Deposited'), value: shapeBengaliText(`৳ ${report.totalDeposits.toLocaleString('en-IN')}`) });
@@ -171,86 +180,92 @@ export function generateMonthlyReportPdf(
     const balanceSign = bSum.balance >= 0 ? '+' : '';
     const statusNote = bSum.balance >= 0 ? 'Refund' : 'Due';
 
-    if (hasSpecialFeast) {
-      return [
-        (index + 1).toString(),
-        `${bSum.boarderName}${room}${status}`,
-        bSum.totalMeals.toString(),
-        `৳ ${bSum.mealCost.toFixed(2)}`,
-        `৳ ${bSum.fixedCostShare.toFixed(2)}`,
-        `৳ ${(bSum.specialMealCost || 0).toFixed(2)}`,
-        `৳ ${bSum.totalCost.toFixed(2)}`,
-        `৳ ${bSum.totalDeposit.toFixed(2)}`,
-        `${balanceSign}৳ ${bSum.balance.toFixed(2)} (${statusNote})`,
-        '',
-      ];
-    }
-
-    return [
+    const row: string[] = [
       (index + 1).toString(),
       `${bSum.boarderName}${room}${status}`,
       bSum.totalMeals.toString(),
       `৳ ${bSum.mealCost.toFixed(2)}`,
       `৳ ${bSum.fixedCostShare.toFixed(2)}`,
+    ];
+    if (hasSpecialFeast) row.push(`৳ ${(bSum.specialMealCost || 0).toFixed(2)}`);
+    if (hasExtraBills) row.push(`৳ ${(bSum.extraBillCost || 0).toFixed(2)}`);
+    row.push(
       `৳ ${bSum.totalCost.toFixed(2)}`,
       `৳ ${bSum.totalDeposit.toFixed(2)}`,
       `${balanceSign}৳ ${bSum.balance.toFixed(2)} (${statusNote})`,
-      '',
-    ];
+      ''
+    );
+    return row;
   });
 
   const totalDueRefund = report.totalDeposits - grandTotalSpent;
-  const totalRow = hasSpecialFeast ? [
+  const totalRow: string[] = [
     '',
     'GRAND TOTALS',
     report.totalMeals.toString(),
     `৳ ${report.totalBazaarCost.toFixed(2)}`,
     `৳ ${report.totalFixedCost.toFixed(2)}`,
-    `৳ ${(report.totalSpecialMealCost || 0).toFixed(2)}`,
-    `৳ ${grandTotalSpent.toFixed(2)}`,
-    `৳ ${report.totalDeposits.toFixed(2)}`,
-    `${totalDueRefund >= 0 ? '+' : ''}৳ ${totalDueRefund.toFixed(2)}`,
-    '',
-  ] : [
-    '',
-    'GRAND TOTALS',
-    report.totalMeals.toString(),
-    `৳ ${report.totalBazaarCost.toFixed(2)}`,
-    `৳ ${report.totalFixedCost.toFixed(2)}`,
-    `৳ ${grandTotalSpent.toFixed(2)}`,
-    `৳ ${report.totalDeposits.toFixed(2)}`,
-    `${totalDueRefund >= 0 ? '+' : ''}৳ ${totalDueRefund.toFixed(2)}`,
-    '',
   ];
+  if (hasSpecialFeast) totalRow.push(`৳ ${(report.totalSpecialMealCost || 0).toFixed(2)}`);
+  if (hasExtraBills) totalRow.push(`৳ ${(report.totalExtraBills || 0).toFixed(2)}`);
+  totalRow.push(
+    `৳ ${grandTotalSpent.toFixed(2)}`,
+    `৳ ${report.totalDeposits.toFixed(2)}`,
+    `${totalDueRefund >= 0 ? '+' : ''}৳ ${totalDueRefund.toFixed(2)}`,
+    ''
+  );
 
-  const tableHead = hasSpecialFeast 
-    ? [['#', 'Member Name', 'Meals', 'Meal (A)', 'Fixed (B)', 'Feast (C)', 'Charged', 'Deposit', 'Net Balance', 'Signature']]
-    : [['#', 'Member Name', 'Meals', 'Meal Cost (A)', 'Fixed Share (B)', 'Charged (A+B)', 'Deposit', 'Net Balance', 'Signature']];
+  const headRow: string[] = ['#', 'Member Name', 'Meals', 'Meal (A)', 'Fixed (B)'];
+  if (hasSpecialFeast) headRow.push('Feast (C)');
+  if (hasExtraBills) headRow.push(hasSpecialFeast ? 'Extra (D)' : 'Extra (C)');
+  headRow.push(
+    hasSpecialFeast || hasExtraBills ? 'Charged' : 'Charged (A+B)',
+    'Deposit',
+    'Net Balance',
+    'Signature'
+  );
+  const tableHead = [headRow];
 
-  const tableColStyles = hasSpecialFeast ? {
-    0: { cellWidth: 6, halign: 'center' as const },
-    1: { cellWidth: 32, fontStyle: 'bold' as const },
-    2: { cellWidth: 13, halign: 'center' as const },
-    3: { cellWidth: 18, halign: 'right' as const },
-    4: { cellWidth: 18, halign: 'right' as const },
-    5: { cellWidth: 17, halign: 'right' as const },
-    6: { cellWidth: 20, halign: 'right' as const, fontStyle: 'bold' as const },
-    7: { cellWidth: 19, halign: 'right' as const },
-    8: { cellWidth: 25, halign: 'right' as const, fontStyle: 'bold' as const },
-    9: { cellWidth: 14, halign: 'center' as const },
-  } : {
-    0: { cellWidth: 7, halign: 'center' as const },
-    1: { cellWidth: 37, fontStyle: 'bold' as const },
-    2: { cellWidth: 15, halign: 'center' as const },
-    3: { cellWidth: 20, halign: 'right' as const },
-    4: { cellWidth: 20, halign: 'right' as const },
-    5: { cellWidth: 22, halign: 'right' as const, fontStyle: 'bold' as const },
-    6: { cellWidth: 20, halign: 'right' as const },
-    7: { cellWidth: 27, halign: 'right' as const, fontStyle: 'bold' as const },
-    8: { cellWidth: 14, halign: 'center' as const },
-  };
+  const tableColStyles: Record<number, any> = hasSpecialFeast && hasExtraBills
+    ? {
+        0: { cellWidth: 6, halign: 'center' as const },
+        1: { cellWidth: 27, fontStyle: 'bold' as const },
+        2: { cellWidth: 11, halign: 'center' as const },
+        3: { cellWidth: 16, halign: 'right' as const },
+        4: { cellWidth: 16, halign: 'right' as const },
+        5: { cellWidth: 15, halign: 'right' as const },
+        6: { cellWidth: 15, halign: 'right' as const },
+        7: { cellWidth: 18, halign: 'right' as const, fontStyle: 'bold' as const },
+        8: { cellWidth: 17, halign: 'right' as const },
+        9: { cellWidth: 28, halign: 'right' as const, fontStyle: 'bold' as const },
+        10: { cellWidth: 13, halign: 'center' as const },
+      }
+    : hasSpecialFeast || hasExtraBills
+      ? {
+          0: { cellWidth: 6, halign: 'center' as const },
+          1: { cellWidth: 32, fontStyle: 'bold' as const },
+          2: { cellWidth: 13, halign: 'center' as const },
+          3: { cellWidth: 18, halign: 'right' as const },
+          4: { cellWidth: 18, halign: 'right' as const },
+          5: { cellWidth: 17, halign: 'right' as const },
+          6: { cellWidth: 20, halign: 'right' as const, fontStyle: 'bold' as const },
+          7: { cellWidth: 19, halign: 'right' as const },
+          8: { cellWidth: 25, halign: 'right' as const, fontStyle: 'bold' as const },
+          9: { cellWidth: 14, halign: 'center' as const },
+        }
+      : {
+          0: { cellWidth: 7, halign: 'center' as const },
+          1: { cellWidth: 37, fontStyle: 'bold' as const },
+          2: { cellWidth: 15, halign: 'center' as const },
+          3: { cellWidth: 20, halign: 'right' as const },
+          4: { cellWidth: 20, halign: 'right' as const },
+          5: { cellWidth: 22, halign: 'right' as const, fontStyle: 'bold' as const },
+          6: { cellWidth: 20, halign: 'right' as const },
+          7: { cellWidth: 27, halign: 'right' as const, fontStyle: 'bold' as const },
+          8: { cellWidth: 14, halign: 'center' as const },
+        };
 
-  const balanceColIdx = hasSpecialFeast ? 8 : 7;
+  const balanceColIdx = 7 + (hasSpecialFeast ? 1 : 0) + (hasExtraBills ? 1 : 0);
 
   autoTable(doc, {
     startY: currentY,
@@ -259,7 +274,7 @@ export function generateMonthlyReportPdf(
     theme: 'grid',
     styles: {
       font: 'NotoSansBengali',
-      fontSize: 6.8,
+      fontSize: hasSpecialFeast && hasExtraBills ? 6.2 : 6.8,
       cellPadding: 1.4,
       textColor: [30, 41, 59],
       lineColor: [226, 232, 240],
@@ -270,7 +285,7 @@ export function generateMonthlyReportPdf(
       fontStyle: 'bold',
       fillColor: [30, 41, 59],
       textColor: [255, 255, 255],
-      fontSize: 7,
+      fontSize: hasSpecialFeast && hasExtraBills ? 6.4 : 7,
       halign: 'center',
     },
     columnStyles: tableColStyles,
@@ -364,6 +379,83 @@ export function generateMonthlyReportPdf(
 
     // @ts-ignore
     currentY = doc.lastAutoTable?.finalY ? doc.lastAutoTable.finalY + 6 : currentY + 30;
+  }
+
+  // Individual Extra Bills & Fines Ledger (if applicable)
+  const pdfExtraBills = report.extraBills || [];
+  if (hasExtraBills && pdfExtraBills.length > 0) {
+    if (currentY > pageHeight - 50) {
+      doc.addPage();
+      currentY = 16;
+    }
+
+    doc.setFontSize(9.5);
+    doc.setFont('NotoSansBengali', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(shapeBengaliText('INDIVIDUAL BOARDER EXTRA BILLS & FINES'), 14, currentY);
+    currentY += 2;
+
+    const extraBillRows = pdfExtraBills
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((eb, idx) => {
+        const b = boarders.find(m => m.id === eb.boarderId);
+        const memberName = b ? `${b.name}${b.roomNo ? ` [${b.roomNo}]` : ''}` : 'Member';
+        return [
+          (idx + 1).toString(),
+          formatReadableDate(eb.date),
+          memberName,
+          eb.note ? `${eb.title} (${eb.note})` : eb.title,
+          `৳ ${Number(eb.amount).toLocaleString('en-IN')}`,
+        ];
+      });
+
+    extraBillRows.push([
+      '',
+      'TOTAL',
+      `${pdfExtraBills.length} individual charge(s)`,
+      'Added only to assigned boarders',
+      `৳ ${(report.totalExtraBills || 0).toLocaleString('en-IN')}`,
+    ]);
+
+    autoTable(doc, {
+      startY: currentY,
+      head: shapeBengaliTableData([['#', 'Date', 'Assigned Boarder', 'Bill / Fine Description', 'Amount']]),
+      body: shapeBengaliTableData(extraBillRows),
+      theme: 'grid',
+      styles: {
+        font: 'NotoSansBengali',
+        fontSize: 6.8,
+        cellPadding: 1.4,
+        textColor: [30, 41, 59],
+        lineColor: [226, 232, 240],
+        lineWidth: 0.15,
+      },
+      headStyles: {
+        font: 'NotoSansBengali',
+        fontStyle: 'bold',
+        fillColor: [159, 18, 57],
+        textColor: [255, 255, 255],
+        fontSize: 7,
+      },
+      columnStyles: {
+        0: { cellWidth: 8, halign: 'center' },
+        1: { cellWidth: 24 },
+        2: { cellWidth: 44, fontStyle: 'bold' },
+        3: { cellWidth: 82 },
+        4: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
+      },
+      didParseCell: (data) => {
+        if (data.row.index === extraBillRows.length - 1) {
+          data.cell.styles.fillColor = [255, 241, 242];
+          data.cell.styles.fontStyle = 'bold';
+        }
+      },
+      margin: { left: 14, right: 14 },
+    });
+
+    // @ts-ignore
+    currentY = doc.lastAutoTable?.finalY ? doc.lastAutoTable.finalY + 6 : currentY + 28;
   }
 
   // Notes and Manager remarks
@@ -540,6 +632,7 @@ export function generateMonthlyReportPdf(
       const roomStr = bDetails?.roomNo || bSum.roomNo;
       const voucherNo = (index + 1).toString().padStart(2, '0');
       const bSpecialMeal = (bSum.specialMealCost || 0);
+      const bExtraBill = (bSum.extraBillCost || 0);
 
       // Voucher box outline
       doc.setDrawColor(203, 213, 225);
@@ -593,15 +686,17 @@ export function generateMonthlyReportPdf(
 
       // Breakdown Box Table
       curY += 2.5;
-      const boxHeight = bSpecialMeal > 0 ? 50 : 44;
+      const extraRowsCount = (bSpecialMeal > 0 ? 1 : 0) + (bExtraBill > 0 ? 1 : 0);
+      const boxHeight = extraRowsCount === 2 ? 54 : extraRowsCount === 1 ? 50 : 44;
+      const rowStep = extraRowsCount === 2 ? 6.4 : 7.5;
       doc.setFillColor(248, 250, 252);
       doc.setDrawColor(226, 232, 240);
       doc.rect(x + 3, curY, slipWidth - 6, boxHeight, 'FD');
 
       // Row 1: Meals
-      let rowY = curY + 5.5;
+      let rowY = curY + 5.2;
       doc.setFont('NotoSansBengali', 'normal');
-      doc.setFontSize(6.5);
+      doc.setFontSize(6.4);
       doc.setTextColor(51, 65, 85);
       doc.text(shapeBengaliText(`1. Meals (${bSum.totalMeals} @ ৳ ${report.mealRate.toFixed(2)})`), x + 4.5, rowY);
       doc.setFont('NotoSansBengali', 'bold');
@@ -609,7 +704,7 @@ export function generateMonthlyReportPdf(
       doc.text(shapeBengaliText(`৳ ${bSum.mealCost.toFixed(2)}`), x + slipWidth - 4.5, rowY, { align: 'right' });
 
       // Row 2: Fixed Common Bills
-      rowY += 7.5;
+      rowY += rowStep;
       doc.setFont('NotoSansBengali', 'normal');
       doc.setTextColor(51, 65, 85);
       doc.text(shapeBengaliText(`2. Shared Fixed Overhead Share`), x + 4.5, rowY);
@@ -619,7 +714,7 @@ export function generateMonthlyReportPdf(
 
       // Row 2.5: Special Feast (if applicable)
       if (bSpecialMeal > 0) {
-        rowY += 7.5;
+        rowY += rowStep;
         doc.setFont('NotoSansBengali', 'normal');
         doc.setTextColor(126, 34, 206);
         doc.text(shapeBengaliText(`3. Special Feast Share`), x + 4.5, rowY);
@@ -627,20 +722,31 @@ export function generateMonthlyReportPdf(
         doc.text(shapeBengaliText(`৳ ${bSpecialMeal.toFixed(2)}`), x + slipWidth - 4.5, rowY, { align: 'right' });
       }
 
+      // Row 2.6: Extra Bills / Fines (if applicable)
+      if (bExtraBill > 0) {
+        rowY += rowStep;
+        doc.setFont('NotoSansBengali', 'normal');
+        doc.setTextColor(185, 28, 28);
+        doc.text(shapeBengaliText(`${bSpecialMeal > 0 ? '4' : '3'}. Extra Bills / Fines`), x + 4.5, rowY);
+        doc.setFont('NotoSansBengali', 'bold');
+        doc.text(shapeBengaliText(`৳ ${bExtraBill.toFixed(2)}`), x + slipWidth - 4.5, rowY, { align: 'right' });
+      }
+
       // Row 3: Total Charged (Divider line)
-      rowY += 4.5;
+      rowY += 4;
       doc.setDrawColor(203, 213, 225);
       doc.line(x + 4.5, rowY, x + slipWidth - 4.5, rowY);
-      rowY += 5.5;
+      rowY += 5.2;
 
       doc.setFont('NotoSansBengali', 'bold');
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.6);
       doc.setTextColor(15, 23, 42);
-      doc.text(shapeBengaliText(bSpecialMeal > 0 ? 'Total Charged (1+2+3):' : 'Total Month Charged (1+2):'), x + 4.5, rowY);
+      const chargedFormula = `1+2${bSpecialMeal > 0 ? '+3' : ''}${bExtraBill > 0 ? (bSpecialMeal > 0 ? '+4' : '+3') : ''}`;
+      doc.text(shapeBengaliText(`Total Charged (${chargedFormula}):`), x + 4.5, rowY);
       doc.text(shapeBengaliText(`৳ ${bSum.totalCost.toFixed(2)}`), x + slipWidth - 4.5, rowY, { align: 'right' });
 
       // Row 4: Total Deposits
-      rowY += 7.5;
+      rowY += rowStep;
       doc.setFont('NotoSansBengali', 'normal');
       doc.setTextColor(29, 78, 216);
       doc.text(shapeBengaliText('Total Deposits Received:'), x + 4.5, rowY);
@@ -1137,6 +1243,7 @@ export function generateSlipsOnlyPdf(
     const roomStr = bDetails?.roomNo || bSum.roomNo;
     const voucherNo = (index + 1).toString().padStart(2, '0');
     const bSpecialMeal = (bSum.specialMealCost || 0);
+    const bExtraBill = (bSum.extraBillCost || 0);
 
     // Voucher box outline
     doc.setDrawColor(203, 213, 225);
@@ -1190,15 +1297,17 @@ export function generateSlipsOnlyPdf(
 
     // Breakdown Box Table
     curY += 2.5;
-    const boxHeight = bSpecialMeal > 0 ? 50 : 44;
+    const extraRowsCount = (bSpecialMeal > 0 ? 1 : 0) + (bExtraBill > 0 ? 1 : 0);
+    const boxHeight = extraRowsCount === 2 ? 54 : extraRowsCount === 1 ? 50 : 44;
+    const rowStep = extraRowsCount === 2 ? 6.4 : 7.5;
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(226, 232, 240);
     doc.rect(x + 3, curY, slipWidth - 6, boxHeight, 'FD');
 
     // Row 1: Meals
-    let rowY = curY + 5.5;
+    let rowY = curY + 5.2;
     doc.setFont('NotoSansBengali', 'normal');
-    doc.setFontSize(6.5);
+    doc.setFontSize(6.4);
     doc.setTextColor(51, 65, 85);
     doc.text(shapeBengaliText(`1. Meals (${bSum.totalMeals} @ ৳ ${report.mealRate.toFixed(2)})`), x + 4.5, rowY);
     doc.setFont('NotoSansBengali', 'bold');
@@ -1206,7 +1315,7 @@ export function generateSlipsOnlyPdf(
     doc.text(shapeBengaliText(`৳ ${bSum.mealCost.toFixed(2)}`), x + slipWidth - 4.5, rowY, { align: 'right' });
 
     // Row 2: Fixed Common Bills
-    rowY += 7.5;
+    rowY += rowStep;
     doc.setFont('NotoSansBengali', 'normal');
     doc.setTextColor(51, 65, 85);
     doc.text(shapeBengaliText(`2. Shared Fixed Overhead Share`), x + 4.5, rowY);
@@ -1216,7 +1325,7 @@ export function generateSlipsOnlyPdf(
 
     // Row 2.5: Special Feast (if applicable)
     if (bSpecialMeal > 0) {
-      rowY += 7.5;
+      rowY += rowStep;
       doc.setFont('NotoSansBengali', 'normal');
       doc.setTextColor(126, 34, 206);
       doc.text(shapeBengaliText(`3. Special Feast Share`), x + 4.5, rowY);
@@ -1224,20 +1333,31 @@ export function generateSlipsOnlyPdf(
       doc.text(shapeBengaliText(`৳ ${bSpecialMeal.toFixed(2)}`), x + slipWidth - 4.5, rowY, { align: 'right' });
     }
 
+    // Row 2.6: Extra Bills / Fines (if applicable)
+    if (bExtraBill > 0) {
+      rowY += rowStep;
+      doc.setFont('NotoSansBengali', 'normal');
+      doc.setTextColor(185, 28, 28);
+      doc.text(shapeBengaliText(`${bSpecialMeal > 0 ? '4' : '3'}. Extra Bills / Fines`), x + 4.5, rowY);
+      doc.setFont('NotoSansBengali', 'bold');
+      doc.text(shapeBengaliText(`৳ ${bExtraBill.toFixed(2)}`), x + slipWidth - 4.5, rowY, { align: 'right' });
+    }
+
     // Row 3: Total Charged (Divider line)
-    rowY += 4.5;
+    rowY += 4;
     doc.setDrawColor(203, 213, 225);
     doc.line(x + 4.5, rowY, x + slipWidth - 4.5, rowY);
-    rowY += 5.5;
+    rowY += 5.2;
 
     doc.setFont('NotoSansBengali', 'bold');
-    doc.setFontSize(6.8);
+    doc.setFontSize(6.6);
     doc.setTextColor(15, 23, 42);
-    doc.text(shapeBengaliText(bSpecialMeal > 0 ? 'Total Charged (1+2+3):' : 'Total Month Charged (1+2):'), x + 4.5, rowY);
+    const chargedFormula = `1+2${bSpecialMeal > 0 ? '+3' : ''}${bExtraBill > 0 ? (bSpecialMeal > 0 ? '+4' : '+3') : ''}`;
+    doc.text(shapeBengaliText(`Total Charged (${chargedFormula}):`), x + 4.5, rowY);
     doc.text(shapeBengaliText(`৳ ${bSum.totalCost.toFixed(2)}`), x + slipWidth - 4.5, rowY, { align: 'right' });
 
     // Row 4: Total Deposits
-    rowY += 7.5;
+    rowY += rowStep;
     doc.setFont('NotoSansBengali', 'normal');
     doc.setTextColor(29, 78, 216);
     doc.text(shapeBengaliText('Total Deposits Received:'), x + 4.5, rowY);
@@ -1431,6 +1551,13 @@ export function generatePersonalVoucherPdf(
     ],
   ];
 
+  const myExtraBills = (
+    report.extraBills ||
+    (settings.boarderExtraBills || []).filter(
+      eb => eb.month === report.month || (eb.date && eb.date.startsWith(report.month))
+    )
+  ).filter(eb => eb.boarderId === boarder.id);
+
   if ((summary.specialMealCost || 0) > 0) {
     voucherBody.push([
       'Special Feast Share (C)',
@@ -1439,12 +1566,26 @@ export function generatePersonalVoucherPdf(
     ]);
   }
 
+  if ((summary.extraBillCost || 0) > 0) {
+    const extraBasis =
+      myExtraBills.length > 0
+        ? myExtraBills.map(eb => `${eb.title} (৳${eb.amount})`).join(', ')
+        : 'Individual fine / direct charge';
+    voucherBody.push([
+      `Extra Bills / Fines (${(summary.specialMealCost || 0) > 0 ? 'D' : 'C'})`,
+      extraBasis,
+      `৳ ${(summary.extraBillCost || 0).toFixed(2)}`,
+    ]);
+  }
+
+  const chargeParts = ['Meals', 'Shared Bills'];
+  if ((summary.specialMealCost || 0) > 0) chargeParts.push('Special Feast');
+  if ((summary.extraBillCost || 0) > 0) chargeParts.push('Extra Bills');
+
   voucherBody.push(
     [
       'Total Monthly Charges (A)',
-      (summary.specialMealCost || 0) > 0
-        ? 'Sum of Meals + Shared Bills + Special Feast'
-        : 'Sum of Meal Cost + Shared Fixed Overhead',
+      `Sum of ${chargeParts.join(' + ')}`,
       `৳ ${summary.totalCost.toFixed(2)}`,
     ],
     [

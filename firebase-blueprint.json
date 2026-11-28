@@ -83,6 +83,10 @@
         "currentManagerPhone": { "type": "string" },
         "monthlyBudgetTarget": { "type": "number" },
         "registeredManagerEmails": { "type": "array" },
+        "minBreakfastDays": { "type": "number" },
+        "breakfastFines": { "type": "array" },
+        "specialMeals": { "type": "array" },
+        "boarderExtraBills": { "type": "array" },
         "closureHistory": { "type": "array" },
         "hideBoardersWithoutPin": { "type": "boolean" }
       },

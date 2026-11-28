@@ -38,7 +38,8 @@ import {
   Eye,
   EyeOff,
   ChevronDown,
-  SlidersHorizontal
+  SlidersHorizontal,
+  AlertTriangle
 } from 'lucide-react';
 import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, CustomFixedBill, StandardFixedBillKey, SpecialMeal, MealBreakdown, QuickManagerAction } from '../types';
 import { getDatesInMonth, formatReadableDate, formatReadableMonth, didBoarderEatBreakfast, getBoarderMealBreakdown } from '../utils';
@@ -47,6 +48,7 @@ import BoarderMealSheetModal from './BoarderMealSheetModal';
 import DepositStatementModal from './DepositStatementModal';
 import BreakfastAuditModal from './BreakfastAuditModal';
 import SpecialMealModal from './SpecialMealModal';
+import BoarderExtraBillsModal from './BoarderExtraBillsModal';
 import RecentActivitiesSection from './RecentActivitiesSection';
 import ManagerAnalyticsDashboard from './ManagerAnalyticsDashboard';
 import {
@@ -106,6 +108,7 @@ export default function ManagerDashboard({
   const [showDepositStatementModal, setShowDepositStatementModal] = useState(false);
   const [showBreakfastAuditModal, setShowBreakfastAuditModal] = useState(false);
   const [showSpecialMealModal, setShowSpecialMealModal] = useState(false);
+  const [showExtraBillsModal, setShowExtraBillsModal] = useState(false);
   const [showPinModal, setShowPinModal] = useState(false);
   const [dashboardPinInput, setDashboardPinInput] = useState(settings.managerPin || '1234');
   const [dashboardPinSuccess, setDashboardPinSuccess] = useState(false);
@@ -148,6 +151,8 @@ export default function ManagerDashboard({
       setShowPdfModal(true);
     } else if (action === 'special-feast') {
       setShowSpecialMealModal(true);
+    } else if (action === 'extra-bills') {
+      setShowExtraBillsModal(true);
     } else if (action === 'security-pin') {
       setDashboardPinInput('');
       setDashboardPinSuccess(false);
@@ -165,6 +170,17 @@ export default function ManagerDashboard({
   const totalSpecialMealsCost = useMemo(() => {
     return monthSpecialMeals.reduce((sum, sm) => sum + (sm.totalCost || 0), 0);
   }, [monthSpecialMeals]);
+
+  // Active month's individual boarder extra bills & fines
+  const monthExtraBills = useMemo(() => {
+    return (settings.boarderExtraBills || []).filter(
+      eb => eb.month === settings.currentMonth || eb.date.startsWith(settings.currentMonth)
+    );
+  }, [settings.boarderExtraBills, settings.currentMonth]);
+
+  const totalExtraBillsCost = useMemo(() => {
+    return monthExtraBills.reduce((sum, eb) => sum + (eb.amount || 0), 0);
+  }, [monthExtraBills]);
 
   // Compute number of active boarders below minimum breakfast rule for current month
   const minBreakfastDays = settings.minBreakfastDays || 16;
@@ -1228,9 +1244,9 @@ export default function ManagerDashboard({
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
                 <span>Operations</span>
-                {monthSpecialMeals.length > 0 && (
+                {(monthSpecialMeals.length + monthExtraBills.length) > 0 && (
                   <span className="bg-purple-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-md font-mono tabular-nums leading-none">
-                    {monthSpecialMeals.length}
+                    {monthSpecialMeals.length + monthExtraBills.length}
                   </span>
                 )}
                 <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${openHeaderMenu === 'tools' ? 'rotate-180' : ''}`} />
@@ -1241,6 +1257,26 @@ export default function ManagerDashboard({
                   <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100">
                     Manager Tools
                   </div>
+
+                  <button
+                    type="button"
+                    id="btn-manager-extra-bills"
+                    onClick={() => {
+                      setOpenHeaderMenu(null);
+                      setShowExtraBillsModal(true);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left hover:bg-rose-50/70 cursor-pointer transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span className="text-xs font-semibold text-slate-900">Extra Bills & Fines</span>
+                    </span>
+                    {monthExtraBills.length > 0 && (
+                      <span className="bg-rose-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-md font-mono tabular-nums leading-none">
+                        {monthExtraBills.length}
+                      </span>
+                    )}
+                  </button>
 
                   <button
                     type="button"
@@ -1386,6 +1422,24 @@ export default function ManagerDashboard({
               <div className="px-3.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Operations
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenHeaderMenu(null);
+                  setShowExtraBillsModal(true);
+                }}
+                className="w-full flex items-center justify-between px-3.5 py-2.5 text-left hover:bg-rose-50 text-xs font-semibold text-slate-800 cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>Extra Bills & Fines</span>
+                </span>
+                {monthExtraBills.length > 0 && (
+                  <span className="bg-rose-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-md font-mono tabular-nums">
+                    {monthExtraBills.length}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -3643,6 +3697,89 @@ export default function ManagerDashboard({
               </div>
             </div>
 
+            {/* Individual Boarder Extra Bills & Fines Section */}
+            <div className="mt-8 pt-6 border-t border-slate-200">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-600" />
+                    <span>Individual Boarder Extra Bills & Fines</span>
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Add individual fines or personal bills (e.g. missed bazaar duty fine ৳200). Charged strictly to the selected boarder without affecting shared bills or meal rate.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  id="btn-fixed-tab-add-extra-bill"
+                  onClick={() => setShowExtraBillsModal(true)}
+                  className="inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors shrink-0 self-start sm:self-auto"
+                >
+                  <Plus className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Add / Manage Extra Bills</span>
+                </button>
+              </div>
+
+              {monthExtraBills.length === 0 ? (
+                <div className="p-4 border border-dashed border-slate-200 rounded-xl bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <p className="text-xs text-slate-500">
+                    No individual fines or extra charges recorded for {formatReadableMonth(settings.currentMonth)}.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowExtraBillsModal(true)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 bg-white border border-rose-200 hover:bg-rose-50 px-3 py-1.5 rounded-lg cursor-pointer self-start sm:self-auto"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Boarder Fine / Extra Bill</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-100">
+                  {monthExtraBills.map((eb) => {
+                    const target = boarders.find(m => m.id === eb.boarderId);
+                    return (
+                      <div key={eb.id} className="px-4 py-3 bg-white flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-bold text-slate-900">{target?.name || 'Unknown'}</span>
+                            {target?.roomNo && (
+                              <span className="text-[10px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
+                                {target.roomNo}
+                              </span>
+                            )}
+                            <span className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
+                              {eb.title}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            {formatReadableDate(eb.date)}{eb.note ? ` · ${eb.note}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs font-bold font-mono tabular-nums text-rose-700">
+                            +৳ {eb.amount.toLocaleString('en-IN')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowExtraBillsModal(true)}
+                            className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 cursor-pointer"
+                          >
+                            Manage
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div className="px-4 py-2.5 bg-slate-50 flex items-center justify-between text-xs font-bold text-slate-800">
+                    <span>Total Extra Bills & Fines ({monthExtraBills.length})</span>
+                    <span className="font-mono text-rose-700">৳ {totalExtraBillsCost.toLocaleString('en-IN')}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
           </div>
         </div>
       )}
@@ -3941,6 +4078,15 @@ export default function ManagerDashboard({
         setSettings={setSettings}
         bazaarCosts={bazaarCosts}
         setBazaarCosts={setBazaarCosts}
+      />
+
+      {/* Individual Boarder Extra Bills & Fines Modal */}
+      <BoarderExtraBillsModal
+        isOpen={showExtraBillsModal}
+        onClose={() => setShowExtraBillsModal(false)}
+        boarders={boarders}
+        settings={settings}
+        setSettings={setSettings}
       />
 
       {/* Quick Security PIN Modal */}

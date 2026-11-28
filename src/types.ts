@@ -104,6 +104,18 @@ export interface BreakfastFineRecord {
   note?: string;
 }
 
+export interface BoarderExtraBill {
+  id: string;
+  boarderId: string;
+  month: string; // YYYY-MM
+  date: string; // YYYY-MM-DD
+  title: string; // e.g. "Missed Bazaar Duty Fine"
+  amount: number; // in Taka
+  category?: 'bazar_fine' | 'penalty' | 'personal_bill' | 'other';
+  note?: string;
+  createdAt?: string;
+}
+
 export interface MessSettings {
   messName: string;
   currentMonth: string; // YYYY-MM (e.g., "2026-07")
@@ -113,6 +125,7 @@ export interface MessSettings {
   minBreakfastDays?: number; // Minimum breakfast days required per month (defaults to 16)
   breakfastFines?: BreakfastFineRecord[]; // History of applied breakfast shortfall meal fines
   specialMeals?: SpecialMeal[]; // List of special meals/feasts distributed only among participants
+  boarderExtraBills?: BoarderExtraBill[]; // Individual boarder extra bills & fines (e.g. bazar duty fine)
   currentManagerName?: string; // Name of the currently appointed manager
   currentManagerPhone?: string; // Contact phone/bKash of the currently appointed manager
   closureHistory?: MonthClosureRecord[]; // Archive of closed months and manager handover records
@@ -156,6 +169,7 @@ export interface BoarderSummary {
   mealCost: number;
   fixedCostShare: number;
   specialMealCost: number; // Share of special feast costs eaten by this boarder (excluded from regular meal rate)
+  extraBillCost?: number; // Individual extra bills / fines assigned strictly to this boarder
   totalCost: number;
   totalDeposit: number;
   balance: number; // deposit - totalCost (positive is surplus, negative is due)
@@ -166,11 +180,13 @@ export interface MonthReport {
   totalMeals: number;
   totalBazaarCost: number; // regular bazaar cost only (used for meal rate)
   totalSpecialMealCost?: number; // total special feast cost for the month
+  totalExtraBills?: number; // total individual boarder extra bills / fines for the month
   mealRate: number; // calculated from regular bazaar only
   totalFixedCost: number;
   totalDeposits: number;
   boardersReport: BoarderSummary[];
   specialMeals?: SpecialMeal[];
+  extraBills?: BoarderExtraBill[];
 }
 
 export type QuickManagerAction =
@@ -184,6 +200,7 @@ export type QuickManagerAction =
   | 'deposit-pdf'
   | 'financial-pdf'
   | 'special-feast'
+  | 'extra-bills'
   | 'handover'
   | 'security-pin';
 

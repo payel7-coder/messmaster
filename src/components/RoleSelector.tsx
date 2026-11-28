@@ -24,6 +24,7 @@ import {
   FileSpreadsheet,
   FileText,
   Database,
+  AlertTriangle,
 } from 'lucide-react';
 import { Boarder, QuickManagerAction } from '../types';
 
@@ -678,6 +679,14 @@ export default function RoleSelector({
                       >
                         <UtensilsCrossed className="w-3.5 h-3.5 text-purple-600 shrink-0" />
                         <span>Special Feast</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMobileQuickAction('extra-bills')}
+                        className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50/60 hover:bg-rose-50 text-xs font-semibold text-rose-800 cursor-pointer text-left"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                        <span>Extra Bills & Fines</span>
                       </button>
                       <button
                         type="button"

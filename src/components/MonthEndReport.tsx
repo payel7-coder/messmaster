@@ -19,7 +19,8 @@ import {
   ArrowRightLeft,
   History,
   CalendarCheck,
-  Database
+  Database,
+  AlertTriangle
 } from 'lucide-react';
 import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport } from '../types';
 import { formatReadableMonth } from '../utils';
@@ -68,6 +69,13 @@ export default function MonthEndReport({
   const [openHubMenu, setOpenHubMenu] = useState<'pdfs' | 'data' | null>(null);
   const hubMenuRef = useRef<HTMLDivElement>(null);
   const hasSpecialFeast = (report.totalSpecialMealCost || 0) > 0;
+  const hasExtraBills = (report.totalExtraBills || 0) > 0;
+  const totalTableCols = 7 + (hasSpecialFeast ? 1 : 0) + (hasExtraBills ? 1 : 0);
+  const grandTotalCharged =
+    report.totalBazaarCost +
+    report.totalFixedCost +
+    (report.totalSpecialMealCost || 0) +
+    (report.totalExtraBills || 0);
 
   React.useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -435,7 +443,14 @@ export default function MonthEndReport({
                 <th className="p-3 text-right">Meal Cost (A)</th>
                 <th className="p-3 text-right">Fixed Bills (B)</th>
                 {hasSpecialFeast && <th className="p-3 text-right text-purple-700">Special Feast (C)</th>}
-                <th className="p-3 text-right">Total Charged {hasSpecialFeast ? '(A+B+C)' : '(A+B)'}</th>
+                {hasExtraBills && (
+                  <th className="p-3 text-right text-rose-700">
+                    Extra / Fines ({hasSpecialFeast ? 'D' : 'C'})
+                  </th>
+                )}
+                <th className="p-3 text-right">
+                  Total Charged (A+B{hasSpecialFeast ? '+C' : ''}{hasExtraBills ? (hasSpecialFeast ? '+D' : '+C') : ''})
+                </th>
                 <th className="p-3 text-right">Total Deposited</th>
                 <th className="p-3 text-right">Net Balance Status</th>
               </tr>
@@ -492,6 +507,15 @@ export default function MonthEndReport({
                           )}
                         </td>
                       )}
+                      {hasExtraBills && (
+                        <td className="p-3 text-right font-mono font-medium text-rose-700">
+                          {(bSum.extraBillCost || 0) > 0 ? (
+                            <span>৳ {(bSum.extraBillCost || 0).toFixed(2)}</span>
+                          ) : (
+                            <span className="text-slate-300">৳ 0.00</span>
+                          )}
+                        </td>
+                      )}
                       <td className="p-3 text-right font-mono font-bold text-slate-800">৳ {bSum.totalCost.toFixed(2)}</td>
                       <td className="p-3 text-right font-mono font-bold text-blue-700">৳ {bSum.totalDeposit.toFixed(2)}</td>
                       <td className="p-3 text-right">
@@ -506,16 +530,24 @@ export default function MonthEndReport({
                     </tr>
                     
                     {/* EXPANDED DETAILED CALCULATION STEP BREAKDOWN */}
-                    {isExpanded && (
+                    {isExpanded && (() => {
+                      const bExtraList = (report.extraBills || []).filter(eb => eb.boarderId === bSum.boarderId);
+                      return (
                       <tr className="bg-slate-50/50 print:bg-white">
-                        <td colSpan={hasSpecialFeast ? 8 : 7} className="p-4 border-t border-b border-slate-100 print:border-slate-300">
+                        <td colSpan={totalTableCols} className="p-4 border-t border-b border-slate-100 print:border-slate-300">
                           <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3 print:border-slate-300 print:shadow-none">
                             <div className="flex items-center gap-1.5 text-slate-800 font-bold border-b border-slate-100 pb-2 text-[11px] print:text-black">
                               <Calculator className="w-4 h-4 text-blue-600 print:hidden" />
                               <span>Formula & Step-by-Step Audit for {bSum.boarderName}{(bDetails?.roomNo || bSum.roomNo) ? ` (${bDetails?.roomNo || bSum.roomNo})` : ''}</span>
                             </div>
                             
-                            <div className={`grid grid-cols-1 sm:grid-cols-2 ${hasSpecialFeast ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-3`}>
+                            <div className={`grid grid-cols-1 sm:grid-cols-2 ${
+                              hasSpecialFeast && hasExtraBills
+                                ? 'lg:grid-cols-3 xl:grid-cols-6'
+                                : hasSpecialFeast || hasExtraBills
+                                  ? 'lg:grid-cols-5'
+                                  : 'lg:grid-cols-4'
+                            } gap-3`}>
                               
                               {/* Step 1 */}
                               <div className="space-y-1 bg-slate-50 p-2.5 rounded-lg border border-slate-100 print:bg-white print:border-slate-300">
@@ -551,21 +583,45 @@ export default function MonthEndReport({
                                 </div>
                               )}
 
-                              {/* Step 3/4 */}
+                              {/* Extra Bills / Fines Step */}
+                              {hasExtraBills && (
+                                <div className="space-y-1 bg-rose-50/70 p-2.5 rounded-lg border border-rose-200 print:bg-white print:border-slate-300">
+                                  <div className="text-[9px] uppercase font-bold text-rose-700 flex items-center gap-1 print:text-gray-600">
+                                    <AlertTriangle className="w-3 h-3 text-rose-600 print:hidden" />
+                                    <span>Step {hasSpecialFeast ? '4' : '3'}: Extra / Fines ({hasSpecialFeast ? 'D' : 'C'})</span>
+                                  </div>
+                                  <div className="font-bold text-rose-950 text-[11px] print:text-black">
+                                    ৳ {(bSum.extraBillCost || 0).toFixed(2)}
+                                  </div>
+                                  <div className="text-[10px] text-rose-800 leading-normal">
+                                    <span>
+                                      {bExtraList.length > 0
+                                        ? bExtraList.map(eb => `${eb.title} (৳${eb.amount})`).join(', ')
+                                        : 'No individual fines/charges'}
+                                    </span>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Total Charged */}
                               <div className="space-y-1 bg-slate-50 p-2.5 rounded-lg border border-slate-100 print:bg-white print:border-slate-300">
                                 <div className="text-[9px] uppercase font-bold text-slate-400 print:text-gray-600">
-                                  {hasSpecialFeast ? 'Step 4: Total Charged' : 'Step 3: Total Charged (A+B)'}
+                                  Step {3 + (hasSpecialFeast ? 1 : 0) + (hasExtraBills ? 1 : 0)}: Total Charged
                                 </div>
                                 <div className="font-bold text-slate-800 text-[11px] print:text-black">৳ {bSum.totalCost.toFixed(2)}</div>
                                 <div className="text-[10px] text-slate-500 leading-normal">
-                                  <span>Meals (৳{bSum.mealCost.toFixed(2)}) + Bills (৳{bSum.fixedCostShare.toFixed(2)}){hasSpecialFeast ? ` + Feast (৳${(bSum.specialMealCost || 0).toFixed(2)})` : ''}</span>
+                                  <span>
+                                    Meals (৳{bSum.mealCost.toFixed(2)}) + Bills (৳{bSum.fixedCostShare.toFixed(2)})
+                                    {hasSpecialFeast ? ` + Feast (৳${(bSum.specialMealCost || 0).toFixed(2)})` : ''}
+                                    {hasExtraBills ? ` + Extra (৳${(bSum.extraBillCost || 0).toFixed(2)})` : ''}
+                                  </span>
                                 </div>
                               </div>
 
-                              {/* Step 4/5 */}
+                              {/* Net Balance */}
                               <div className="space-y-1 bg-slate-50 p-2.5 rounded-lg border border-slate-100 print:bg-white print:border-slate-300">
                                 <div className="text-[9px] uppercase font-bold text-slate-400 print:text-gray-600">
-                                  {hasSpecialFeast ? 'Step 5: Net Balance' : 'Step 4: Net Balance'}
+                                  Step {4 + (hasSpecialFeast ? 1 : 0) + (hasExtraBills ? 1 : 0)}: Net Balance
                                 </div>
                                 <div className={`font-bold text-[11px] ${bSum.balance >= 0 ? 'text-blue-700 print:text-black' : 'text-rose-700 print:text-black'}`}>
                                   ৳ {bSum.balance.toFixed(2)}
@@ -587,7 +643,8 @@ export default function MonthEndReport({
                           </div>
                         </td>
                       </tr>
-                    )}
+                      );
+                    })()}
                   </React.Fragment>
                 );
               })}
@@ -605,17 +662,22 @@ export default function MonthEndReport({
                     ৳ {(report.totalSpecialMealCost || 0).toLocaleString('en-IN')}
                   </td>
                 )}
+                {hasExtraBills && (
+                  <td className="p-3 text-right text-rose-800 font-mono font-bold">
+                    ৳ {(report.totalExtraBills || 0).toLocaleString('en-IN')}
+                  </td>
+                )}
                 <td className="p-3 text-right text-slate-900">
-                  ৳ {(report.totalBazaarCost + report.totalFixedCost + (report.totalSpecialMealCost || 0)).toLocaleString('en-IN')}
+                  ৳ {grandTotalCharged.toLocaleString('en-IN')}
                 </td>
                 <td className="p-3 text-right text-blue-800">৳ {report.totalDeposits.toLocaleString('en-IN')}</td>
                 <td className="p-3 text-right">
                   <span className={`font-bold px-2 py-1 rounded ${
-                    report.totalDeposits - (report.totalBazaarCost + report.totalFixedCost + (report.totalSpecialMealCost || 0)) >= 0
+                    report.totalDeposits - grandTotalCharged >= 0
                       ? 'text-blue-800 bg-blue-50/60'
                       : 'text-rose-800 bg-rose-50/60'
                   }`}>
-                    ৳ {(report.totalDeposits - (report.totalBazaarCost + report.totalFixedCost + (report.totalSpecialMealCost || 0))).toFixed(2)}
+                    ৳ {(report.totalDeposits - grandTotalCharged).toFixed(2)}
                   </span>
                 </td>
               </tr>
@@ -634,7 +696,12 @@ export default function MonthEndReport({
                 Special Feasts = ৳{(report.totalSpecialMealCost || 0).toLocaleString('en-IN')} distributed only among participating boarders (completely excluded from regular daily meal rate).
               </li>
             )}
-            <li>Net balance = Total Deposits - Total Charged (Meals Cost + Fixed Bills Share + Special Feast Share). Positive is receivable back, negative is due to pay.</li>
+            {hasExtraBills && (
+              <li className="text-rose-700 font-medium">
+                Individual Extra Bills / Fines = ৳{(report.totalExtraBills || 0).toLocaleString('en-IN')} added strictly to the assigned boarders' accounts (excluded from shared meal rate & common bills).
+              </li>
+            )}
+            <li>Net balance = Total Deposits - Total Charged (Meals Cost + Fixed Bills Share{hasSpecialFeast ? ' + Special Feast Share' : ''}{hasExtraBills ? ' + Extra Bills / Fines' : ''}). Positive is receivable back, negative is due to pay.</li>
           </ul>
         </div>
       </div>
@@ -697,6 +764,18 @@ export default function MonthEndReport({
                       <span>Shared Common Bills:</span>
                       <span className="font-mono font-bold text-gray-700">৳{bSum.fixedCostShare.toFixed(2)}</span>
                     </p>
+                    {(bSum.specialMealCost || 0) > 0 && (
+                      <p className="flex justify-between text-purple-700">
+                        <span>Special Feast Share:</span>
+                        <span className="font-mono font-bold">৳{(bSum.specialMealCost || 0).toFixed(2)}</span>
+                      </p>
+                    )}
+                    {(bSum.extraBillCost || 0) > 0 && (
+                      <p className="flex justify-between text-rose-700">
+                        <span>Extra Bills / Fines:</span>
+                        <span className="font-mono font-bold">৳{(bSum.extraBillCost || 0).toFixed(2)}</span>
+                      </p>
+                    )}
                     
                     <div className="border-t border-dashed border-gray-200 pt-1.5 mt-1.5 text-xs">
                       <p className="flex justify-between text-gray-900 font-bold">
