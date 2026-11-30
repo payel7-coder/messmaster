@@ -15,8 +15,7 @@ import {
   UserCheck
 } from 'lucide-react';
 import { Boarder, DailyMealLog, MessSettings, MonthReport } from '../types';
-import { formatReadableMonth, compareBoardersByRoom } from '../utils';
-import { getMealSheetDisplayNote } from '../utils';
+import { formatReadableMonthWithPeriod, compareBoardersByRoom, getDatesInMonth, formatBillingDayHeader, formatShortMonthDay, getMealSheetDisplayNote } from '../utils';
 import { generateBoardersMealSheetPdf } from '../utils/pdfGenerator';
 
 interface BoarderMealSheetModalProps {
@@ -50,21 +49,17 @@ export default function BoarderMealSheetModal({
   const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
-  // Compute days in active month
-  const [yearStr, monthStr] = settings.currentMonth.split('-');
-  const year = parseInt(yearStr, 10);
-  const month = parseInt(monthStr, 10);
-  const daysInMonth = new Date(year, month, 0).getDate();
+  // Compute billing-period dates in active month (includes any extended spillover days)
+  const dateStrings = useMemo(
+    () => getDatesInMonth(settings.currentMonth, settings),
+    [settings.currentMonth, settings.extendedMonths]
+  );
+  const daysInMonth = dateStrings.length;
 
-  const dayNumbers = useMemo(() => {
-    const list: number[] = [];
-    for (let d = 1; d <= daysInMonth; d++) list.push(d);
-    return list;
-  }, [daysInMonth]);
-
-  const dateStrings = useMemo(() => {
-    return dayNumbers.map(d => `${settings.currentMonth}-${d < 10 ? '0' + d : d}`);
-  }, [dayNumbers, settings.currentMonth]);
+  const dayLabels = useMemo(
+    () => dateStrings.map(d => formatBillingDayHeader(d, settings.currentMonth)),
+    [dateStrings, settings.currentMonth]
+  );
 
   // Filter and sort boarders (defaults to Room Number order)
   const filteredBoarders = useMemo(() => {
@@ -118,16 +113,16 @@ export default function BoarderMealSheetModal({
         const log = mealLogs.find(l => l.date === dateStr);
         const cleanNote = getMealSheetDisplayNote(log?.note, dateStr, settings, boarders);
         if (cleanNote) {
-          return { day: dayNumbers[idx], note: cleanNote };
+          return { day: dayLabels[idx], note: cleanNote };
         }
         return null;
       })
-      .filter((item): item is { day: number; note: string } => item !== null);
-  }, [dateStrings, dayNumbers, mealLogs, settings, boarders]);
+      .filter((item): item is { day: string; note: string } => item !== null);
+  }, [dateStrings, dayLabels, mealLogs, settings, boarders]);
 
   if (!isOpen) return null;
 
-  const activeMonthStr = formatReadableMonth(settings.currentMonth);
+  const activeMonthStr = formatReadableMonthWithPeriod(settings.currentMonth, settings);
 
   // Generate & Download PDF
   const handleDownloadPdf = () => {
@@ -224,7 +219,9 @@ export default function BoarderMealSheetModal({
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Full 1–{daysInMonth} daily matrix sheet of all boarders for notice board posting and physical verification.
+                {dateStrings.length > 0
+                  ? `${formatShortMonthDay(dateStrings[0])} – ${formatShortMonthDay(dateStrings[dateStrings.length - 1])} (${daysInMonth} days) daily matrix sheet of all boarders.`
+                  : `Full ${daysInMonth}-day daily matrix sheet of all boarders for notice board posting.`}
               </p>
             </div>
           </div>
@@ -415,18 +412,23 @@ export default function BoarderMealSheetModal({
                     <th className="py-2.5 px-3 text-left min-w-[150px] w-40 sticky left-28 z-20 bg-slate-800 shadow-sm">
                       Boarder Name
                     </th>
-                    {dayNumbers.map(d => {
-                      const dayDateStr = `${settings.currentMonth}-${d < 10 ? '0' + d : d}`;
+                    {dateStrings.map((dayDateStr, idx) => {
+                      const label = dayLabels[idx];
+                      const isSpillover = !dayDateStr.startsWith(settings.currentMonth);
                       const dayLog = mealLogs.find(l => l.date === dayDateStr);
                       return (
                         <th 
-                          key={d} 
-                          title={dayLog?.note ? `Day ${d}: ${dayLog.note}` : `Day ${d}`}
-                          className={`py-2 px-1 min-w-[28px] max-w-[34px] font-mono cursor-default ${
-                            dayLog?.note ? 'bg-slate-700 text-amber-300 font-bold' : ''
+                          key={dayDateStr} 
+                          title={dayLog?.note ? `${formatShortMonthDay(dayDateStr)}: ${dayLog.note}` : formatShortMonthDay(dayDateStr)}
+                          className={`py-2 px-1 min-w-[28px] max-w-[36px] font-mono cursor-default ${
+                            dayLog?.note
+                              ? 'bg-slate-700 text-amber-300 font-bold'
+                              : isSpillover
+                              ? 'bg-blue-900/90 text-blue-200 font-bold'
+                              : ''
                           }`}
                         >
-                          <div>{d}</div>
+                          <div>{label}</div>
                           {dayLog?.note && (
                             <span className="block w-1 h-1 bg-amber-400 rounded-full mx-auto mt-0.5" />
                           )}
@@ -447,7 +449,7 @@ export default function BoarderMealSheetModal({
                 <tbody className="divide-y divide-slate-100 text-slate-700">
                   {filteredBoarders.length === 0 ? (
                     <tr>
-                      <td colSpan={dayNumbers.length + (includeMealCost ? 5 : 4)} className="py-8 text-center text-slate-400 text-xs">
+                      <td colSpan={dateStrings.length + (includeMealCost ? 5 : 4)} className="py-8 text-center text-slate-400 text-xs">
                         No boarders matched the selected criteria.
                       </td>
                     </tr>

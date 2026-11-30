@@ -130,6 +130,7 @@ export interface MessSettings {
   currentManagerPhone?: string; // Contact phone/bKash of the currently appointed manager
   closureHistory?: MonthClosureRecord[]; // Archive of closed months and manager handover records
   hideBoardersWithoutPin?: boolean; // Hide boarders directory in public view; require Personal PIN lookup
+  extendedMonths?: Record<string, number>; // Map of YYYY-MM -> extra days (1..7) appended from next calendar month
 }
 
 export interface MonthClosureRecord {
@@ -177,6 +178,10 @@ export interface BoarderSummary {
 
 export interface MonthReport {
   month: string;
+  periodStart?: string;
+  periodEnd?: string;
+  extendedDays?: number;
+  shiftedStartDays?: number;
   totalMeals: number;
   totalBazaarCost: number; // regular bazaar cost only (used for meal rate)
   totalSpecialMealCost?: number; // total special feast cost for the month
@@ -201,6 +206,7 @@ export type QuickManagerAction =
   | 'financial-pdf'
   | 'special-feast'
   | 'extra-bills'
+  | 'extend-month'
   | 'handover'
   | 'security-pin';
 

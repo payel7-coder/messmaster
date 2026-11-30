@@ -88,7 +88,8 @@
         "specialMeals": { "type": "array" },
         "boarderExtraBills": { "type": "array" },
         "closureHistory": { "type": "array" },
-        "hideBoardersWithoutPin": { "type": "boolean" }
+        "hideBoardersWithoutPin": { "type": "boolean" },
+        "extendedMonths": { "type": "object" }
       },
       "required": ["messName", "currentMonth"]
     },

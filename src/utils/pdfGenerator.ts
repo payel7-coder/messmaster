@@ -1,7 +1,16 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, BoarderSummary } from '../types';
-import { formatReadableDate, formatReadableMonth, compareBoardersByRoom, getMealSheetDisplayNote } from '../utils';
+import {
+  formatReadableDate,
+  formatReadableMonthWithPeriod,
+  formatBillingDayHeader,
+  getDatesInMonth,
+  isSameMonth,
+  isExtraBillInMonth,
+  compareBoardersByRoom,
+  getMealSheetDisplayNote,
+} from '../utils';
 import { NOTO_SANS_BENGALI_REGULAR, NOTO_SANS_BENGALI_BOLD } from './bengaliFontData';
 import { shapeBengaliText, shapeBengaliTableData } from './bengaliShaper';
 
@@ -63,7 +72,7 @@ export function generateMonthlyReportPdf(
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const activeMonthStr = formatReadableMonth(report.month);
+  const activeMonthStr = formatReadableMonthWithPeriod(report.month, settings);
   const activeBoardersCount = boarders.filter(b => b.isActive).length;
 
   // Header: Clean white background with black text
@@ -516,7 +525,7 @@ export function generateMonthlyReportPdf(
   doc.text(shapeBengaliText('Signature & Verification'), pageWidth - 75, signY + 7);
 
   // Daily Bazaar Ledger (Page 2 / subsequent page)
-  const currentMonthBazaars = bazaarCosts.filter(b => b.date.startsWith(report.month));
+  const currentMonthBazaars = bazaarCosts.filter(b => isSameMonth(b.date, report.month, settings));
   if (includeBazaarList && currentMonthBazaars.length > 0) {
     doc.addPage();
     currentY = 16;
@@ -861,7 +870,7 @@ export function generateBoardersMealSheetPdf(
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const activeMonthStr = formatReadableMonth(settings.currentMonth);
+  const activeMonthStr = formatReadableMonthWithPeriod(settings.currentMonth, settings);
 
   // Filter & sort boarders (defaults to room number order)
   const sorter = sortBy === 'name'
@@ -872,19 +881,10 @@ export function generateBoardersMealSheetPdf(
     ? [...boarders].sort(sorter)
     : boarders.filter(b => b.isActive).sort(sorter);
 
-  // Dates in the current month
-  const [yearStr, monthStr] = settings.currentMonth.split('-');
-  const year = parseInt(yearStr, 10);
-  const month = parseInt(monthStr, 10);
-  const daysInMonth = new Date(year, month, 0).getDate();
-
-  const dayNumbers: number[] = [];
-  const dateStrings: string[] = [];
-  for (let d = 1; d <= daysInMonth; d++) {
-    dayNumbers.push(d);
-    const dayPadded = d < 10 ? `0${d}` : `${d}`;
-    dateStrings.push(`${settings.currentMonth}-${dayPadded}`);
-  }
+  // Billing-period dates (honors extended days and shifted month starts)
+  const dateStrings = getDatesInMonth(settings.currentMonth, settings);
+  const daysInMonth = Math.max(1, dateStrings.length);
+  const dayLabels = dateStrings.map(d => formatBillingDayHeader(d, settings.currentMonth));
 
   const mealRate = report?.mealRate || 0;
   let grandTotalMeals = 0;
@@ -977,7 +977,7 @@ export function generateBoardersMealSheetPdf(
   currentY += statBoxHeight + 3.5;
 
   // Matrix Table
-  const tableHeaders = ['#', 'Room', 'Boarder Name', ...dayNumbers.map(d => `${d}`), 'Total'];
+  const tableHeaders = ['#', 'Room', 'Boarder Name', ...dayLabels, 'Total'];
   if (includeMealCost) {
     tableHeaders.push('Cost (৳)');
   }
@@ -1120,7 +1120,7 @@ export function generateBoardersMealSheetPdf(
     .map((dateStr, idx) => {
       const log = mealLogs.find(l => l.date === dateStr);
       const cleanNote = getMealSheetDisplayNote(log?.note, dateStr, settings, boarders);
-      return cleanNote ? `Day ${dayNumbers[idx]}: ${cleanNote}` : null;
+      return cleanNote ? `Day ${dayLabels[idx]}: ${cleanNote}` : null;
     })
     .filter(Boolean);
 
@@ -1217,7 +1217,7 @@ export function generateSlipsOnlyPdf(
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const activeMonthStr = formatReadableMonth(report.month);
+  const activeMonthStr = formatReadableMonthWithPeriod(report.month, settings);
 
   const slipsPerPage = 4;
   const colCount = 2;
@@ -1468,7 +1468,7 @@ export function generatePersonalVoucherPdf(
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const activeMonthStr = formatReadableMonth(report.month);
+  const activeMonthStr = formatReadableMonthWithPeriod(report.month, settings);
 
   const summary: BoarderSummary = report.boardersReport.find(r => r.boarderId === boarder.id) || {
     boarderId: boarder.id,
@@ -1483,7 +1483,7 @@ export function generatePersonalVoucherPdf(
   };
 
   const isSurplus = summary.balance >= 0;
-  const boarderDeposits = deposits.filter(d => d.boarderId === boarder.id && d.date.startsWith(report.month));
+  const boarderDeposits = deposits.filter(d => d.boarderId === boarder.id && isSameMonth(d.date, report.month, settings));
 
   // Outer border
   doc.setDrawColor(203, 213, 225);
@@ -1554,9 +1554,7 @@ export function generatePersonalVoucherPdf(
 
   const myExtraBills = (
     report.extraBills ||
-    (settings.boarderExtraBills || []).filter(
-      eb => eb.month === report.month || (eb.date && eb.date.startsWith(report.month))
-    )
+    (settings.boarderExtraBills || []).filter(eb => isExtraBillInMonth(eb, report.month, settings))
   ).filter(eb => eb.boarderId === boarder.id);
 
   if ((summary.specialMealCost || 0) > 0) {
@@ -1762,12 +1760,12 @@ export function generateBoardersDepositStatementPdf(
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const activeMonthStr = formatReadableMonth(settings.currentMonth);
+  const activeMonthStr = formatReadableMonthWithPeriod(settings.currentMonth, settings);
   const scopeLabel = scope === 'all' ? 'ALL RECORDED MONTHS' : activeMonthStr.toUpperCase();
 
   const scopedDeposits = (scope === 'all'
     ? [...deposits]
-    : deposits.filter(d => d.date.startsWith(settings.currentMonth))
+    : deposits.filter(d => isSameMonth(d.date, settings.currentMonth, settings))
   ).sort((a, b) => b.date.localeCompare(a.date));
 
   const depositsByBoarder: Record<string, Deposit[]> = {};

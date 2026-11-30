@@ -12,6 +12,7 @@ import {
   Users
 } from 'lucide-react';
 import { MessSettings, MiscellaneousCosts } from '../types';
+import { formatReadableMonthWithPeriod } from '../utils';
 import { wipeFirestoreDatabase } from '../services/firestoreService';
 
 interface WipeDataModalProps {
@@ -86,7 +87,8 @@ export default function WipeDataModal({
       } else {
         await wipeFirestoreDatabase({
           wipeAll: false,
-          currentMonthOnly: currentMonth
+          currentMonthOnly: currentMonth,
+          billingSettings: settings
         });
         onSuccess('month');
       }
@@ -158,7 +160,7 @@ export default function WipeDataModal({
                   <span className="text-xs font-bold">Wipe Active Month</span>
                 </div>
                 <p className="text-[10px] text-slate-500 leading-normal">
-                  Deletes deposits, bazaar & meals for <span className="font-mono font-bold text-slate-700">{currentMonth}</span> only. Boarder profiles are kept.
+                  Deletes deposits, bazaar & meals for <span className="font-mono font-bold text-slate-700">{formatReadableMonthWithPeriod(currentMonth, settings)}</span> only. Boarder profiles are kept.
                 </p>
               </button>
 

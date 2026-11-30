@@ -23,7 +23,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport } from '../types';
-import { formatReadableMonth } from '../utils';
+import { formatReadableMonth, formatReadableMonthWithPeriod } from '../utils';
 import PrintablePdfReportModal from './PrintablePdfReportModal';
 import BoarderMealSheetModal from './BoarderMealSheetModal';
 import DepositStatementModal from './DepositStatementModal';
@@ -194,7 +194,7 @@ export default function MonthEndReport({
         <div className="text-center">
           <h1 className="text-2xl font-bold uppercase tracking-wide">{settings.messName}</h1>
           <p className="text-sm font-semibold text-gray-600 mt-1">Monthly Meal Sheet & Audit Statement</p>
-          <p className="text-xs text-gray-500 font-mono mt-0.5">Month: {formatReadableMonth(report.month)}</p>
+          <p className="text-xs text-gray-500 font-mono mt-0.5">Month: {formatReadableMonthWithPeriod(report.month, settings)}</p>
         </div>
       </div>
 
@@ -417,7 +417,7 @@ export default function MonthEndReport({
               <FileSpreadsheet className="w-5 h-5 text-blue-600 print:hidden" />
               Mess Master Balance Sheet
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">Consolidated summary of all boarder balances for {formatReadableMonth(report.month)}</p>
+            <p className="text-xs text-slate-500 mt-0.5">Consolidated summary of all boarder balances for {formatReadableMonthWithPeriod(report.month, settings)}</p>
           </div>
           <div className="flex items-center gap-2 print:hidden">
             <button

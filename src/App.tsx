@@ -37,7 +37,15 @@ import {
 } from 'lucide-react';
 
 import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, RegisteredManager, MonthClosureRecord, QuickManagerAction } from './types';
-import { calculateReport, formatReadableMonth } from './utils';
+import {
+  calculateReport,
+  formatReadableMonth,
+  formatReadableMonthWithPeriod,
+  formatShortMonthDay,
+  getBillingPeriod,
+  addDaysIso,
+  isSameMonth,
+} from './utils';
 import { INITIAL_SETTINGS, INITIAL_MISC_COSTS, generateSampleData } from './data';
 import { testFirestoreConnection, auth, signOutManager } from './firebase';
 import { onAuthStateChanged, User } from 'firebase/auth';
@@ -718,11 +726,11 @@ export default function App() {
       });
     } else {
       const activeMonth = settings.currentMonth;
-      setDeposits(prev => prev.filter(d => !d.date.startsWith(activeMonth)));
-      setBazaarCosts(prev => prev.filter(c => !c.date.startsWith(activeMonth)));
-      setMealLogs(prev => prev.filter(m => !m.date.startsWith(activeMonth)));
+      setDeposits(prev => prev.filter(d => !isSameMonth(d.date, activeMonth, settings)));
+      setBazaarCosts(prev => prev.filter(c => !isSameMonth(c.date, activeMonth, settings)));
+      setMealLogs(prev => prev.filter(m => !isSameMonth(m.date, activeMonth, settings)));
       setCloudToast({
-        message: `All records for ${activeMonth} permanently wiped from Cloud Firestore. Boarder accounts preserved.`,
+        message: `All records for ${formatReadableMonthWithPeriod(activeMonth, settings)} permanently wiped from Cloud Firestore. Boarder accounts preserved.`,
         type: 'info'
       });
     }
@@ -829,12 +837,35 @@ export default function App() {
     setPendingManagerAction({ action, nonce: Date.now() });
   };
 
-  // Check if there is active data logged for the active month
+  // Check if there is active data logged for the active billing period
   const activeMonth = settings.currentMonth;
+  const activePeriod = getBillingPeriod(activeMonth, settings);
   const hasActiveMonthData = 
-    deposits.some(d => d.date.startsWith(activeMonth)) ||
-    bazaarCosts.some(c => c.date.startsWith(activeMonth)) ||
-    mealLogs.some(m => m.date.startsWith(activeMonth));
+    deposits.some(d => isSameMonth(d.date, activeMonth, settings)) ||
+    bazaarCosts.some(c => isSameMonth(c.date, activeMonth, settings)) ||
+    mealLogs.some(m => isSameMonth(m.date, activeMonth, settings));
+
+  const handleAdjustMonthExtension = (mode: 'add' | 'sub' | 'reset') => {
+    const prevExt = activePeriod.extendedDays;
+    const nextExt = mode === 'add' ? Math.min(7, prevExt + 1) : mode === 'sub' ? Math.max(0, prevExt - 1) : 0;
+    if (nextExt === prevExt) return;
+    const updatedMap = { ...(settings.extendedMonths || {}) };
+    if (nextExt > 0) {
+      updatedMap[activeMonth] = nextExt;
+    } else {
+      delete updatedMap[activeMonth];
+    }
+    handleUpdateSettings({ extendedMonths: updatedMap });
+    const nextPeriod = getBillingPeriod(activeMonth, { extendedMonths: updatedMap });
+    setCloudToast({
+      type: 'success',
+      message:
+        nextExt > 0
+          ? `${formatReadableMonth(activeMonth)} extended by +${nextExt} day${nextExt > 1 ? 's' : ''} (through ${formatShortMonthDay(nextPeriod.endDate)}).`
+          : `${formatReadableMonth(activeMonth)} extension reset to standard calendar month-end.`,
+    });
+    setTimeout(() => setCloudToast(null), 4500);
+  };
 
   // Find currently selected boarder details
   const selectedBoarder = boarders.find(b => b.id === selectedBoarderId && b.isActive);
@@ -850,6 +881,9 @@ export default function App() {
         setSelectedBoarderId={handleSelectBoarder}
         boarders={boarders}
         currentMonth={settings.currentMonth}
+        extendedDays={activePeriod.extendedDays}
+        shiftedStartDays={activePeriod.shiftedStartDays}
+        periodRangeText={`${formatShortMonthDay(activePeriod.startDate)} – ${formatShortMonthDay(activePeriod.endDate)}`}
         onSimulateData={handleSimulateData}
         hasData={hasActiveMonthData}
         isManagerAuthenticated={isManagerAuthenticated}
@@ -1387,6 +1421,11 @@ export default function App() {
                       <label className="block text-xs font-bold text-slate-600 mb-1">Active Calculation Month</label>
                       <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 font-mono">
                         {settings.currentMonth}
+                        {(activePeriod.isExtended || activePeriod.isShiftedStart) && (
+                          <span className="ml-2 text-blue-700">
+                            ({formatShortMonthDay(activePeriod.startDate)} – {formatShortMonthDay(activePeriod.endDate)})
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -1496,6 +1535,58 @@ export default function App() {
                     <p className="text-[10px] text-gray-400 mt-1.5 leading-normal">
                       * Changing the month shifts the filter for all logs, ledger deposits, and meal records. Previous months' histories are preserved when switching back.
                     </p>
+
+                    {/* Billing Period Extension Controls */}
+                    <div className="mt-3 bg-slate-50 border border-slate-200/90 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-bold text-slate-800">
+                            Extend Month Billing Period
+                          </span>
+                          {activePeriod.extendedDays > 0 && (
+                            <span className="text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 px-1.5 py-0.5 rounded font-mono tabular-nums">
+                              +{activePeriod.extendedDays}d Extended
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                          Active range: {formatShortMonthDay(activePeriod.startDate)} – {formatShortMonthDay(activePeriod.endDate)}
+                          {activePeriod.extendedDays > 0 && (
+                            <span className="text-slate-600"> · Next month starts {formatShortMonthDay(addDaysIso(activePeriod.endDate, 1))}</span>
+                          )}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={activePeriod.extendedDays <= 0}
+                          onClick={() => handleAdjustMonthExtension('sub')}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 cursor-pointer disabled:cursor-not-allowed"
+                          title="Reduce extended days by 1"
+                        >
+                          -1d
+                        </button>
+                        <button
+                          type="button"
+                          disabled={activePeriod.extendedDays >= 7}
+                          onClick={() => handleAdjustMonthExtension('add')}
+                          id="btn-settings-extend-month-plus"
+                          className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-xs font-bold text-white cursor-pointer disabled:cursor-not-allowed transition-colors"
+                          title="Append 1 extra day from next month into this billing period"
+                        >
+                          +1 Day
+                        </button>
+                        {activePeriod.extendedDays > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleAdjustMonthExtension('reset')}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-700 text-xs font-semibold text-slate-600 cursor-pointer transition-colors"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
                   {/* Current Active Manager & Handover Section */}
@@ -1508,7 +1599,7 @@ export default function App() {
                             Current Appointed Manager: {settings.currentManagerName || 'Mess Manager'}
                           </span>
                           <span className="text-[10px] text-slate-500">
-                            {settings.currentManagerPhone ? `Contact: ${settings.currentManagerPhone} • ` : ''}Month: {formatReadableMonth(settings.currentMonth)}
+                            {settings.currentManagerPhone ? `Contact: ${settings.currentManagerPhone} • ` : ''}Month: {formatReadableMonthWithPeriod(settings.currentMonth, settings)}
                           </span>
                         </div>
                       </div>

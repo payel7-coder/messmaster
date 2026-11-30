@@ -39,10 +39,25 @@ import {
   EyeOff,
   ChevronDown,
   SlidersHorizontal,
-  AlertTriangle
+  AlertTriangle,
+  CalendarPlus,
+  RotateCcw
 } from 'lucide-react';
 import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, CustomFixedBill, StandardFixedBillKey, SpecialMeal, MealBreakdown, QuickManagerAction } from '../types';
-import { getDatesInMonth, formatReadableDate, formatReadableMonth, didBoarderEatBreakfast, getBoarderMealBreakdown } from '../utils';
+import {
+  getDatesInMonth,
+  formatReadableDate,
+  formatReadableMonth,
+  formatReadableMonthWithPeriod,
+  formatBillingDayHeader,
+  formatShortMonthDay,
+  getBillingPeriod,
+  addDaysIso,
+  isSameMonth,
+  isExtraBillInMonth,
+  didBoarderEatBreakfast,
+  getBoarderMealBreakdown,
+} from '../utils';
 import PrintablePdfReportModal from './PrintablePdfReportModal';
 import BoarderMealSheetModal from './BoarderMealSheetModal';
 import DepositStatementModal from './DepositStatementModal';
@@ -113,7 +128,16 @@ export default function ManagerDashboard({
   const [dashboardPinInput, setDashboardPinInput] = useState(settings.managerPin || '1234');
   const [dashboardPinSuccess, setDashboardPinSuccess] = useState(false);
   const [openHeaderMenu, setOpenHeaderMenu] = useState<'pdfs' | 'tools' | 'mobile-more' | null>(null);
+  const [extensionToast, setExtensionToast] = useState<string | null>(null);
+  const [pendingShrinkConfirm, setPendingShrinkConfirm] = useState<{ mode: 'sub' | 'reset'; removedLabels: string } | null>(null);
   const headerMenuRef = React.useRef<HTMLDivElement>(null);
+  const extendMonthRef = React.useRef<(mode: 'add' | 'sub' | 'reset') => void>(() => {});
+
+  const billingPeriod = useMemo(
+    () => getBillingPeriod(settings.currentMonth, settings),
+    [settings.currentMonth, settings.extendedMonths]
+  );
+  const currentExtendedDays = billingPeriod.extendedDays;
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -153,6 +177,9 @@ export default function ManagerDashboard({
       setShowSpecialMealModal(true);
     } else if (action === 'extra-bills') {
       setShowExtraBillsModal(true);
+    } else if (action === 'extend-month') {
+      extendMonthRef.current('add');
+      setActiveTab('meals');
     } else if (action === 'security-pin') {
       setDashboardPinInput('');
       setDashboardPinSuccess(false);
@@ -164,8 +191,8 @@ export default function ManagerDashboard({
 
   // Active month's special meals / feasts
   const monthSpecialMeals = useMemo(() => {
-    return (settings.specialMeals || []).filter(sm => sm.date.startsWith(settings.currentMonth));
-  }, [settings.specialMeals, settings.currentMonth]);
+    return (settings.specialMeals || []).filter(sm => isSameMonth(sm.date, settings.currentMonth, settings));
+  }, [settings.specialMeals, settings.currentMonth, settings.extendedMonths]);
 
   const totalSpecialMealsCost = useMemo(() => {
     return monthSpecialMeals.reduce((sum, sm) => sum + (sm.totalCost || 0), 0);
@@ -173,10 +200,10 @@ export default function ManagerDashboard({
 
   // Active month's individual boarder extra bills & fines
   const monthExtraBills = useMemo(() => {
-    return (settings.boarderExtraBills || []).filter(
-      eb => eb.month === settings.currentMonth || eb.date.startsWith(settings.currentMonth)
+    return (settings.boarderExtraBills || []).filter(eb =>
+      isExtraBillInMonth(eb, settings.currentMonth, settings)
     );
-  }, [settings.boarderExtraBills, settings.currentMonth]);
+  }, [settings.boarderExtraBills, settings.currentMonth, settings.extendedMonths]);
 
   const totalExtraBillsCost = useMemo(() => {
     return monthExtraBills.reduce((sum, eb) => sum + (eb.amount || 0), 0);
@@ -186,12 +213,12 @@ export default function ManagerDashboard({
   const minBreakfastDays = settings.minBreakfastDays || 16;
   const breakfastDefaultersCount = useMemo(() => {
     const activeBoarders = boarders.filter(b => b.isActive);
-    const monthLogs = mealLogs.filter(l => l.date.startsWith(settings.currentMonth));
+    const monthLogs = mealLogs.filter(l => isSameMonth(l.date, settings.currentMonth, settings));
     return activeBoarders.filter(b => {
       const bDays = monthLogs.filter(l => didBoarderEatBreakfast(l, b.id)).length;
       return bDays < minBreakfastDays;
     }).length;
-  }, [boarders, mealLogs, settings.currentMonth, minBreakfastDays]);
+  }, [boarders, mealLogs, settings.currentMonth, settings.extendedMonths, minBreakfastDays]);
 
   useEffect(() => {
     setDashboardPinInput(settings.managerPin || '1234');
@@ -215,22 +242,92 @@ export default function ManagerDashboard({
     }, 1500);
   };
 
-  // Helper: Get best default date for the active month (today if matching, or 1st of month)
-  const getInitialDateForMonth = (monthStr: string): string => {
+  // Helper: Get best default date for the active billing period
+  const getInitialDateForMonth = (monthStr: string, billingSettings: MessSettings = settings): string => {
     const today = new Date().toISOString().split('T')[0];
-    if (today.startsWith(monthStr)) {
+    if (isSameMonth(today, monthStr, billingSettings)) {
       return today;
     }
-    return `${monthStr}-01`;
+    return getBillingPeriod(monthStr, billingSettings).startDate;
   };
 
   // --- Meal Log State ---
-  const datesInActiveMonth = getDatesInMonth(settings.currentMonth);
+  const datesInActiveMonth = getDatesInMonth(settings.currentMonth, settings);
   const [selectedMealDate, setSelectedMealDate] = useState<string>(
     datesInActiveMonth[0] || getInitialDateForMonth(settings.currentMonth)
   );
   // Protection against accidental meal updates: locked by default until manager clicks "Edit Meals"
   const [isEditingMeals, setIsEditingMeals] = useState<boolean>(false);
+
+  const applyMonthExtensionChange = (mode: 'add' | 'sub' | 'reset', skipConfirm = false) => {
+    const prevExt = settings.extendedMonths?.[settings.currentMonth] ?? 0;
+    let nextExt = prevExt;
+    if (mode === 'add') nextExt = Math.min(7, prevExt + 1);
+    else if (mode === 'sub') nextExt = Math.max(0, prevExt - 1);
+    else nextExt = 0;
+
+    if (nextExt === prevExt) {
+      if (mode === 'add' && prevExt >= 7) {
+        setExtensionToast('Maximum extension of +7 days reached for this billing cycle.');
+        setTimeout(() => setExtensionToast(null), 4000);
+      }
+      return;
+    }
+
+    const oldDates = getDatesInMonth(settings.currentMonth, settings);
+    const nextMap: Record<string, number> = { ...(settings.extendedMonths || {}) };
+    if (nextExt > 0) {
+      nextMap[settings.currentMonth] = nextExt;
+    } else {
+      delete nextMap[settings.currentMonth];
+    }
+    const updatedSettings: MessSettings = {
+      ...settings,
+      extendedMonths: Object.keys(nextMap).length > 0 ? nextMap : undefined,
+    };
+    const updatedDates = getDatesInMonth(settings.currentMonth, updatedSettings);
+
+    if (!skipConfirm && nextExt < prevExt) {
+      const removedDates = oldDates.filter(d => !updatedDates.includes(d));
+      const hasDataOnRemoved =
+        mealLogs.some(l => removedDates.includes(l.date) && Object.values(l.meals || {}).some(v => v > 0)) ||
+        bazaarCosts.some(c => removedDates.includes(c.date)) ||
+        deposits.some(d => removedDates.includes(d.date)) ||
+        (settings.specialMeals || []).some(sm => removedDates.includes(sm.date));
+
+      if (hasDataOnRemoved && (mode === 'sub' || mode === 'reset')) {
+        setPendingShrinkConfirm({
+          mode,
+          removedLabels: removedDates.map(formatShortMonthDay).join(', '),
+        });
+        return;
+      }
+    }
+
+    setPendingShrinkConfirm(null);
+    setSettings(updatedSettings);
+    localStorage.setItem('mess_settings', JSON.stringify(updatedSettings));
+    syncSettingsToFirestore(updatedSettings);
+
+    const newPeriod = getBillingPeriod(settings.currentMonth, updatedSettings);
+    if (mode === 'add' && updatedDates.length > 0) {
+      setSelectedMealDate(updatedDates[updatedDates.length - 1]);
+      setExtensionToast(
+        `Extended ${formatReadableMonth(settings.currentMonth)} to ${formatShortMonthDay(newPeriod.endDate)} (+${nextExt}d). Next month will auto-start ${formatShortMonthDay(addDaysIso(newPeriod.endDate, 1))}.`
+      );
+    } else {
+      if (!updatedDates.includes(selectedMealDate)) {
+        setSelectedMealDate(updatedDates[updatedDates.length - 1] || newPeriod.startDate);
+      }
+      setExtensionToast(
+        nextExt === 0
+          ? `Reset ${formatReadableMonth(settings.currentMonth)} back to standard calendar range (${formatShortMonthDay(newPeriod.startDate)} – ${formatShortMonthDay(newPeriod.endDate)}).`
+          : `Adjusted ${formatReadableMonth(settings.currentMonth)} extension to +${nextExt}d (ends ${formatShortMonthDay(newPeriod.endDate)}).`
+      );
+    }
+    setTimeout(() => setExtensionToast(null), 5000);
+  };
+  extendMonthRef.current = (mode) => applyMonthExtensionChange(mode);
 
   // Automatically lock meals whenever a different date is selected
   useEffect(() => {
@@ -278,19 +375,19 @@ export default function ManagerDashboard({
     }
   }, [boarders, depositBoarderId]);
 
-  // Synchronize form dates when settings.currentMonth changes
+  // Synchronize form dates when settings.currentMonth or extendedMonths changes
   useEffect(() => {
-    if (!bazaarDate.startsWith(settings.currentMonth)) {
-      setBazaarDate(getInitialDateForMonth(settings.currentMonth));
+    if (!isSameMonth(bazaarDate, settings.currentMonth, settings)) {
+      setBazaarDate(getInitialDateForMonth(settings.currentMonth, settings));
     }
-    if (!depositDate.startsWith(settings.currentMonth)) {
-      setDepositDate(getInitialDateForMonth(settings.currentMonth));
+    if (!isSameMonth(depositDate, settings.currentMonth, settings)) {
+      setDepositDate(getInitialDateForMonth(settings.currentMonth, settings));
     }
-    const dates = getDatesInMonth(settings.currentMonth);
+    const dates = getDatesInMonth(settings.currentMonth, settings);
     if (!dates.includes(selectedMealDate)) {
-      setSelectedMealDate(dates[0] || getInitialDateForMonth(settings.currentMonth));
+      setSelectedMealDate(dates[0] || getInitialDateForMonth(settings.currentMonth, settings));
     }
-  }, [settings.currentMonth]);
+  }, [settings.currentMonth, settings.extendedMonths]);
 
   // --- Boarder Add Form State ---
   const [newBoarderName, setNewBoarderName] = useState<string>('');
@@ -719,17 +816,13 @@ export default function ManagerDashboard({
         updatedBreakdown[b.id] = { breakfast: 0, lunch: 0, dinner: 0 };
       });
     } else if (type === 'copy-yesterday') {
-      const [year, month, day] = selectedMealDate.split('-');
-      const prevDay = parseInt(day, 10) - 1;
-      if (prevDay > 0) {
-        const prevDayStr = `${year}-${month}-${prevDay < 10 ? '0' + prevDay : prevDay}`;
-        const prevLog = mealLogs.find(l => l.date === prevDayStr);
-        if (prevLog) {
-          activeBoarders.forEach(b => {
-            updatedMeals[b.id] = prevLog.meals[b.id] ?? 0;
-            updatedBreakdown[b.id] = getBoarderMealBreakdown(prevLog, b.id);
-          });
-        }
+      const prevDayStr = addDaysIso(selectedMealDate, -1);
+      const prevLog = mealLogs.find(l => l.date === prevDayStr);
+      if (prevLog) {
+        activeBoarders.forEach(b => {
+          updatedMeals[b.id] = prevLog.meals[b.id] ?? 0;
+          updatedBreakdown[b.id] = getBoarderMealBreakdown(prevLog, b.id);
+        });
       }
     }
 
@@ -849,7 +942,7 @@ export default function ManagerDashboard({
     setBazaarDueShop('');
 
     const spenderName = boarders.find(b => b.id === bazaarBuyer)?.name || 'Manager / Mess Cash';
-    const isCurrentMonth = bazaarDate.startsWith(settings.currentMonth);
+    const isCurrentMonth = isSameMonth(bazaarDate, settings.currentMonth, settings);
     const dueInfo = due > 0 ? ` [Shop Due: ৳${due.toLocaleString('en-IN')} at ${shopName}]` : '';
     setBazaarSuccessMsg(
       `✓ Added ৳${amt.toLocaleString('en-IN')} for "${newBazaar.description}" (Buyer: ${spenderName}, Date: ${bazaarDate})${dueInfo}${!isCurrentMonth ? ' (Note: Date belongs to another month. Use "All Months" to view)' : ''}`
@@ -904,7 +997,7 @@ export default function ManagerDashboard({
   };
 
   const handleAdjustAllDuesToCash = () => {
-    const unadjusted = bazaarCosts.filter(c => c.date.startsWith(settings.currentMonth) && (c.dueAmount || 0) > 0 && !c.isDueSettled);
+    const unadjusted = bazaarCosts.filter(c => isSameMonth(c.date, settings.currentMonth, settings) && (c.dueAmount || 0) > 0 && !c.isDueSettled);
     if (unadjusted.length === 0) {
       alert("No pending shop dues to adjust in this month.");
       return;
@@ -915,7 +1008,7 @@ export default function ManagerDashboard({
 
     const today = new Date().toISOString().split('T')[0];
     const updatedCosts = bazaarCosts.map(c => {
-      if (c.date.startsWith(settings.currentMonth) && (c.dueAmount || 0) > 0 && !c.isDueSettled) {
+      if (isSameMonth(c.date, settings.currentMonth, settings) && (c.dueAmount || 0) > 0 && !c.isDueSettled) {
         const updatedItem: BazaarCost = {
           ...c,
           paidAmount: c.amount,
@@ -975,7 +1068,7 @@ export default function ManagerDashboard({
     setDepositNote('');
 
     const depositor = boarders.find(b => b.id === depositBoarderId);
-    const isCurrentMonth = depositDate.startsWith(settings.currentMonth);
+    const isCurrentMonth = isSameMonth(depositDate, settings.currentMonth, settings);
     setDepositSuccessMsg(
       `✓ Recorded ৳${amt.toLocaleString('en-IN')} deposit for ${depositor?.name || 'Boarder'} on ${depositDate}${!isCurrentMonth ? ' (Note: Date belongs to another month. Use "All Months" to view)' : ''}`
     );
@@ -1071,7 +1164,7 @@ export default function ManagerDashboard({
   };
 
   // Manage Mess cash balance with Shop Dues adjustment
-  const currentMonthBazaars = bazaarCosts.filter(c => c.date.startsWith(settings.currentMonth));
+  const currentMonthBazaars = bazaarCosts.filter(c => isSameMonth(c.date, settings.currentMonth, settings));
   const totalBazaarSpent = report.totalBazaarCost;
   const totalBazaarCashPaid = currentMonthBazaars.reduce((sum, c) => {
     if (c.paidAmount !== undefined) {
@@ -1121,14 +1214,30 @@ export default function ManagerDashboard({
             <FileText className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight">
                 Manager Operations & Audit
               </h2>
               <span className="text-slate-300" aria-hidden="true">·</span>
               <span className="text-xs font-medium text-slate-600 font-mono tabular-nums">
-                {formatReadableMonth(settings.currentMonth)}
+                {formatReadableMonthWithPeriod(settings.currentMonth, settings)}
               </span>
+              {currentExtendedDays > 0 && (
+                <span className="text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded font-mono tabular-nums">
+                  +{currentExtendedDays}d ext
+                </span>
+              )}
+              <button
+                type="button"
+                id="btn-header-extend-one-day"
+                onClick={() => applyMonthExtensionChange('add')}
+                disabled={currentExtendedDays >= 7}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 border border-blue-200 px-2 py-0.5 rounded-md cursor-pointer transition-colors"
+                title="Extend current billing month by +1 day (next month shifts forward automatically)"
+              >
+                <CalendarPlus className="w-3 h-3" />
+                <span>+1 Day</span>
+              </button>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
               Track daily bazaar, meal consumption, fixed bills, and generate certified monthly statements.
@@ -1191,7 +1300,7 @@ export default function ManagerDashboard({
                     <FileSpreadsheet className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
                     <div>
                       <div className="text-xs font-semibold text-slate-900">Meal Sheet PDF</div>
-                      <div className="text-[11px] text-slate-500">31-day attendance sorted by room</div>
+                      <div className="text-[11px] text-slate-500">{datesInActiveMonth.length}-day attendance sorted by room</div>
                     </div>
                   </button>
 
@@ -1310,6 +1419,60 @@ export default function ManagerDashboard({
                     <BarChart3 className="w-4 h-4 text-blue-600 shrink-0" />
                     <span className="text-xs font-semibold text-slate-900">Analytics & Trends</span>
                   </button>
+
+                  <div className="my-1 border-t border-slate-100" />
+
+                  <div className="px-3 py-2 bg-slate-50/70">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                        <CalendarPlus className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        <span>Extend Billing Month</span>
+                      </span>
+                      <span className="text-[10px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded tabular-nums">
+                        {currentExtendedDays > 0 ? `+${currentExtendedDays}d` : 'Standard'}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 font-mono tabular-nums mb-2">
+                      {formatShortMonthDay(billingPeriod.startDate)} – {formatShortMonthDay(billingPeriod.endDate)} ({datesInActiveMonth.length}d)
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenHeaderMenu(null);
+                          applyMonthExtensionChange('sub');
+                        }}
+                        disabled={currentExtendedDays <= 0}
+                        className="px-2 py-1 text-[11px] font-bold bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-200 text-slate-700 rounded cursor-pointer"
+                      >
+                        -1d
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenHeaderMenu(null);
+                          applyMonthExtensionChange('add');
+                        }}
+                        disabled={currentExtendedDays >= 7}
+                        className="flex-1 px-2.5 py-1 text-[11px] font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white rounded cursor-pointer"
+                      >
+                        +1 Day
+                      </button>
+                      {currentExtendedDays > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenHeaderMenu(null);
+                            applyMonthExtensionChange('reset');
+                          }}
+                          className="p-1 text-[11px] bg-white hover:bg-rose-50 border border-slate-200 text-rose-600 rounded cursor-pointer"
+                          title="Reset extension to 0 days"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
 
                   {onOpenHandoverModal && (
                     <button
@@ -1469,6 +1632,55 @@ export default function ManagerDashboard({
                 <BarChart3 className="w-4 h-4 text-blue-600 shrink-0" />
                 <span>Analytics & Trends</span>
               </button>
+              <div className="my-1.5 border-t border-slate-100" />
+              <div className="px-3.5 py-2 bg-slate-50/70">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                    <CalendarPlus className="w-4 h-4 text-blue-600 shrink-0" />
+                    <span>Extend Billing Month</span>
+                  </span>
+                  <span className="text-[10px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded tabular-nums">
+                    {formatShortMonthDay(billingPeriod.startDate)} – {formatShortMonthDay(billingPeriod.endDate)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenHeaderMenu(null);
+                      applyMonthExtensionChange('sub');
+                    }}
+                    disabled={currentExtendedDays <= 0}
+                    className="px-2.5 py-1.5 text-xs font-bold bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-200 text-slate-700 rounded-lg cursor-pointer"
+                  >
+                    -1d
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenHeaderMenu(null);
+                      applyMonthExtensionChange('add');
+                    }}
+                    disabled={currentExtendedDays >= 7}
+                    className="flex-1 px-3 py-1.5 text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white rounded-lg cursor-pointer"
+                  >
+                    Extend +1 Day ({currentExtendedDays > 0 ? `+${currentExtendedDays}d` : '0d'})
+                  </button>
+                  {currentExtendedDays > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenHeaderMenu(null);
+                        applyMonthExtensionChange('reset');
+                      }}
+                      className="px-2.5 py-1.5 text-xs font-semibold bg-white hover:bg-rose-50 border border-slate-200 text-rose-600 rounded-lg cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+
               {onOpenHandoverModal && (
                 <button
                   type="button"
@@ -1499,6 +1711,52 @@ export default function ManagerDashboard({
           )}
         </div>
       </div>
+
+      {/* Inline Feedback Banners for Month Extension */}
+      {pendingShrinkConfirm && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fadeIn">
+          <div className="flex items-start gap-2.5 text-xs text-amber-900">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">Existing data found on removed date(s): {pendingShrinkConfirm.removedLabels}.</span>{' '}
+              Shrinking the billing period will move those entries out of {formatReadableMonth(settings.currentMonth)} and into the next month&apos;s calculation.
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setPendingShrinkConfirm(null)}
+              className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => applyMonthExtensionChange(pendingShrinkConfirm.mode, true)}
+              className="px-3 py-1.5 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white rounded-lg cursor-pointer"
+            >
+              Confirm Shrink
+            </button>
+          </div>
+        </div>
+      )}
+
+      {extensionToast && (
+        <div className="bg-blue-50 border border-blue-200 text-blue-900 rounded-xl px-4 py-3 text-xs flex items-center justify-between gap-3 animate-fadeIn">
+          <div className="flex items-center gap-2">
+            <CalendarPlus className="w-4 h-4 text-blue-600 shrink-0" />
+            <span className="font-medium">{extensionToast}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExtensionToast(null)}
+            className="text-blue-600 hover:text-blue-800 p-0.5 cursor-pointer shrink-0"
+            aria-label="Dismiss notification"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Top Level Financial Summary Banner */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
@@ -1597,7 +1855,7 @@ export default function ManagerDashboard({
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h4 className="font-bold text-slate-900 text-xs sm:text-sm">
-                      Monthly Budget Target ({formatReadableMonth(settings.currentMonth)})
+                      Monthly Budget Target ({formatReadableMonthWithPeriod(settings.currentMonth, settings)})
                     </h4>
                     {budgetTarget > 0 && (
                       <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
@@ -1718,6 +1976,7 @@ export default function ManagerDashboard({
         mealLogs={mealLogs}
         boarders={boarders}
         currentMonth={settings.currentMonth}
+        settings={settings}
         onNavigateToTab={(tab) => {
           setActiveTab(tab);
           setTimeout(() => {
@@ -1870,10 +2129,30 @@ export default function ManagerDashboard({
           <div className="bg-white border border-gray-100 rounded-xl shadow-xs p-4 h-[500px] flex flex-col">
             <div className="mb-3 flex items-start justify-between gap-2">
               <div>
-                <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider">Select Date to Edit</h4>
-                <p className="text-[10px] text-gray-500 mt-0.5">Click any day to update members' meal counts</p>
+                <div className="flex items-center gap-1.5">
+                  <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider">Select Date to Edit</h4>
+                  {currentExtendedDays > 0 && (
+                    <span className="text-[10px] font-mono font-bold bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded tabular-nums">
+                      +{currentExtendedDays}d
+                    </span>
+                  )}
+                </div>
+                <p className="text-[10px] text-gray-500 mt-0.5 font-mono tabular-nums">
+                  {formatShortMonthDay(billingPeriod.startDate)} – {formatShortMonthDay(billingPeriod.endDate)} ({datesInActiveMonth.length} days)
+                </p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                <button
+                  type="button"
+                  onClick={() => applyMonthExtensionChange('add')}
+                  disabled={currentExtendedDays >= 7}
+                  id="btn-meals-tab-extend-day"
+                  className="flex items-center gap-1 text-[11px] font-bold text-blue-800 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 border border-blue-200 px-2.5 py-1 rounded-lg cursor-pointer transition-colors shadow-2xs shrink-0"
+                  title="Extend this billing month by +1 day"
+                >
+                  <CalendarPlus className="w-3.5 h-3.5 text-blue-600" />
+                  <span>+1 Day</span>
+                </button>
                 <button
                   onClick={() => setShowBreakfastAuditModal(true)}
                   id="btn-meals-tab-breakfast-audit"
@@ -1892,7 +2171,7 @@ export default function ManagerDashboard({
                   onClick={() => setShowMealSheetModal(true)}
                   id="btn-meals-tab-meal-sheet"
                   className="flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-lg cursor-pointer transition-colors shadow-2xs shrink-0"
-                  title="View & Export full 31-day meal sheet PDF"
+                  title={`View & Export full ${datesInActiveMonth.length}-day meal sheet PDF`}
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
                   <span>Meal Sheet PDF</span>
@@ -1904,6 +2183,7 @@ export default function ManagerDashboard({
               {datesInActiveMonth.map((dateStr) => {
                 const log = mealLogs.find(l => l.date === dateStr);
                 const activeIds = boarders.filter(b => b.isActive).map(b => b.id);
+                const isSpillover = !dateStr.startsWith(settings.currentMonth);
                 // Calculate total meals logged on this day
                 const dayTotal = log 
                   ? Object.entries(log.meals)
@@ -1919,11 +2199,20 @@ export default function ManagerDashboard({
                     className={`w-full text-left p-2.5 rounded-lg flex items-center justify-between text-xs transition-colors ${
                       selectedMealDate === dateStr
                         ? 'bg-emerald-50 text-emerald-800 font-semibold'
+                        : isSpillover
+                        ? 'text-blue-900 bg-blue-50/40 hover:bg-blue-50'
                         : 'text-gray-600 hover:bg-gray-50'
                     }`}
                   >
                     <div className="flex flex-col min-w-0 pr-1">
-                      <span className="truncate">{formatReadableDate(dateStr)}</span>
+                      <span className="truncate flex items-center gap-1.5">
+                        <span>{formatReadableDate(dateStr)}</span>
+                        {isSpillover && (
+                          <span className="text-[9px] font-bold uppercase tracking-wider bg-blue-100 text-blue-800 px-1.5 py-0.2 rounded font-mono">
+                            Ext ({formatBillingDayHeader(dateStr, settings.currentMonth)})
+                          </span>
+                        )}
+                      </span>
                       {log?.note && (
                         <span className="text-[10px] text-amber-600 font-medium truncate flex items-center gap-1 mt-0.5">
                           <StickyNote className="w-2.5 h-2.5 shrink-0 text-amber-500" />
@@ -1931,7 +2220,7 @@ export default function ManagerDashboard({
                         </span>
                       )}
                     </div>
-                    <span className={`shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                    <span className={`shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full font-mono tabular-nums ${
                       dayTotal > 0 
                         ? 'bg-emerald-100 text-emerald-800' 
                         : 'bg-gray-100 text-gray-400 font-normal'
@@ -2380,7 +2669,7 @@ export default function ManagerDashboard({
                 Add Bazaar Shopping
               </h3>
               <span className="text-[11px] font-mono font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                {formatReadableMonth(settings.currentMonth)}
+                {formatReadableMonthWithPeriod(settings.currentMonth, settings)}
               </span>
             </div>
 
@@ -2425,7 +2714,7 @@ export default function ManagerDashboard({
                     Shopping Date <span className="text-rose-500">*</span>
                   </label>
                   <span className="text-[10px] text-slate-400 font-mono">
-                    {formatReadableMonth(settings.currentMonth)}
+                    {formatReadableMonthWithPeriod(settings.currentMonth, settings)}
                   </span>
                 </div>
                 <input
@@ -2440,14 +2729,14 @@ export default function ManagerDashboard({
                 />
 
                 {/* Quick Date Pickers */}
-                <div className="flex items-center gap-1.5 mt-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                   <span className="text-[10px] text-slate-400">Quick set:</span>
                   <button
                     type="button"
-                    onClick={() => setBazaarDate(`${settings.currentMonth}-01`)}
+                    onClick={() => setBazaarDate(billingPeriod.startDate)}
                     className="text-[10px] px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 font-medium transition-colors cursor-pointer"
                   >
-                    1st of Month
+                    Start ({formatShortMonthDay(billingPeriod.startDate)})
                   </button>
                   <button
                     type="button"
@@ -2458,6 +2747,13 @@ export default function ManagerDashboard({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setBazaarDate(billingPeriod.endDate)}
+                    className="text-[10px] px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 font-medium transition-colors cursor-pointer"
+                  >
+                    End ({formatShortMonthDay(billingPeriod.endDate)})
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setBazaarDate(new Date().toISOString().split('T')[0])}
                     className="text-[10px] px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 font-medium transition-colors cursor-pointer"
                   >
@@ -2465,9 +2761,9 @@ export default function ManagerDashboard({
                   </button>
                 </div>
 
-                {!bazaarDate.startsWith(settings.currentMonth) && (
+                {!isSameMonth(bazaarDate, settings.currentMonth, settings) && (
                   <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded p-1.5 mt-2 leading-tight">
-                    Notice: Date ({bazaarDate}) is outside active calculation month ({settings.currentMonth}). Use the "All Months" filter on the right to view it.
+                    Notice: Date ({bazaarDate}) is outside active billing period ({formatShortMonthDay(billingPeriod.startDate)} – {formatShortMonthDay(billingPeriod.endDate)}). Use the &quot;All Months&quot; filter on the right to view it.
                   </p>
                 )}
               </div>
@@ -2614,14 +2910,14 @@ export default function ManagerDashboard({
                   <span>Bazaar Expense History</span>
                   <span className="text-[10px] font-mono font-bold bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full">
                     {bazaarFilterScope === 'month' 
-                      ? `${bazaarCosts.filter(c => c.date.startsWith(settings.currentMonth)).length} items` 
+                      ? `${bazaarCosts.filter(c => isSameMonth(c.date, settings.currentMonth, settings)).length} items` 
                       : `${bazaarCosts.length} items`}
                   </span>
                 </h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">
                   Total Spent: <strong className="text-slate-700 font-mono">
                     ৳ {bazaarCosts
-                        .filter(c => bazaarFilterScope === 'all' || c.date.startsWith(settings.currentMonth))
+                        .filter(c => bazaarFilterScope === 'all' || isSameMonth(c.date, settings.currentMonth, settings))
                         .reduce((acc, c) => acc + c.amount, 0)
                         .toLocaleString('en-IN')}
                   </strong>
@@ -2639,7 +2935,7 @@ export default function ManagerDashboard({
                       : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
-                  This Month ({formatReadableMonth(settings.currentMonth)})
+                  This Month ({formatReadableMonthWithPeriod(settings.currentMonth, settings)})
                 </button>
                 <button
                   type="button"
@@ -2723,7 +3019,7 @@ export default function ManagerDashboard({
             <div className="overflow-y-auto flex-1 divide-y divide-slate-100 pr-1">
               {(() => {
                 const visibleCosts = bazaarCosts
-                  .filter(c => bazaarFilterScope === 'all' || c.date.startsWith(settings.currentMonth))
+                  .filter(c => bazaarFilterScope === 'all' || isSameMonth(c.date, settings.currentMonth, settings))
                   .sort((a, b) => b.date.localeCompare(a.date));
 
                 if (visibleCosts.length === 0) {
@@ -2732,7 +3028,7 @@ export default function ManagerDashboard({
                       <ShoppingCart className="w-8 h-8 text-slate-300 stroke-[1.5]" />
                       <p className="font-medium text-slate-600">No bazaar expenses logged yet</p>
                       <p className="text-[11px] max-w-xs">
-                        Use the form on the left to add your first grocery shopping cost for {formatReadableMonth(settings.currentMonth)}.
+                        Use the form on the left to add your first grocery shopping cost for {formatReadableMonthWithPeriod(settings.currentMonth, settings)}.
                       </p>
                     </div>
                   );
@@ -2740,7 +3036,7 @@ export default function ManagerDashboard({
 
                 return visibleCosts.map((cost) => {
                   const spender = boarders.find(b => b.id === cost.spentById);
-                  const isCurrentMonth = cost.date.startsWith(settings.currentMonth);
+                  const isCurrentMonth = isSameMonth(cost.date, settings.currentMonth, settings);
                   const hasDue = (cost.dueAmount !== undefined && cost.dueAmount > 0) && !cost.isDueSettled;
                   const isSettled = cost.isDueSettled && cost.settledDate;
 
@@ -2839,7 +3135,7 @@ export default function ManagerDashboard({
                 Log Member Deposit
               </h3>
               <span className="text-[11px] font-mono font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                {formatReadableMonth(settings.currentMonth)}
+                {formatReadableMonthWithPeriod(settings.currentMonth, settings)}
               </span>
             </div>
 
@@ -2914,7 +3210,7 @@ export default function ManagerDashboard({
                     Deposit Date <span className="text-rose-500">*</span>
                   </label>
                   <span className="text-[10px] text-slate-400 font-mono">
-                    {formatReadableMonth(settings.currentMonth)}
+                    {formatReadableMonthWithPeriod(settings.currentMonth, settings)}
                   </span>
                 </div>
                 <input
@@ -2929,14 +3225,14 @@ export default function ManagerDashboard({
                 />
 
                 {/* Quick Date Pickers */}
-                <div className="flex items-center gap-1.5 mt-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                   <span className="text-[10px] text-slate-400">Quick set:</span>
                   <button
                     type="button"
-                    onClick={() => setDepositDate(`${settings.currentMonth}-01`)}
+                    onClick={() => setDepositDate(billingPeriod.startDate)}
                     className="text-[10px] px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 font-medium transition-colors cursor-pointer"
                   >
-                    1st of Month
+                    Start ({formatShortMonthDay(billingPeriod.startDate)})
                   </button>
                   <button
                     type="button"
@@ -2947,6 +3243,13 @@ export default function ManagerDashboard({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setDepositDate(billingPeriod.endDate)}
+                    className="text-[10px] px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 font-medium transition-colors cursor-pointer"
+                  >
+                    End ({formatShortMonthDay(billingPeriod.endDate)})
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setDepositDate(new Date().toISOString().split('T')[0])}
                     className="text-[10px] px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 font-medium transition-colors cursor-pointer"
                   >
@@ -2954,9 +3257,9 @@ export default function ManagerDashboard({
                   </button>
                 </div>
 
-                {!depositDate.startsWith(settings.currentMonth) && (
+                {!isSameMonth(depositDate, settings.currentMonth, settings) && (
                   <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded p-1.5 mt-2 leading-tight">
-                    Notice: Date ({depositDate}) is outside active calculation month ({settings.currentMonth}). Use the "All Deposits" filter on the right to view it.
+                    Notice: Date ({depositDate}) is outside active billing period ({formatShortMonthDay(billingPeriod.startDate)} – {formatShortMonthDay(billingPeriod.endDate)}). Use the &quot;All Deposits&quot; filter on the right to view it.
                   </p>
                 )}
               </div>
@@ -3007,14 +3310,14 @@ export default function ManagerDashboard({
                   <span>Deposits Ledger</span>
                   <span className="text-[10px] font-mono font-bold bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full">
                     {depositFilterScope === 'month' 
-                      ? `${deposits.filter(d => d.date.startsWith(settings.currentMonth)).length} records` 
+                      ? `${deposits.filter(d => isSameMonth(d.date, settings.currentMonth, settings)).length} records` 
                       : `${deposits.length} records`}
                   </span>
                 </h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">
                   Total Collected: <strong className="text-slate-700 font-mono">
                     ৳ {deposits
-                        .filter(d => depositFilterScope === 'all' || d.date.startsWith(settings.currentMonth))
+                        .filter(d => depositFilterScope === 'all' || isSameMonth(d.date, settings.currentMonth, settings))
                         .reduce((acc, d) => acc + d.amount, 0)
                         .toLocaleString('en-IN')}
                   </strong>
@@ -3043,7 +3346,7 @@ export default function ManagerDashboard({
                         : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
-                    This Month ({formatReadableMonth(settings.currentMonth)})
+                    This Month ({formatReadableMonthWithPeriod(settings.currentMonth, settings)})
                   </button>
                   <button
                     type="button"
@@ -3063,7 +3366,7 @@ export default function ManagerDashboard({
             <div className="overflow-y-auto flex-1 divide-y divide-slate-100 pr-1">
               {(() => {
                 const visibleDeposits = deposits
-                  .filter(d => depositFilterScope === 'all' || d.date.startsWith(settings.currentMonth))
+                  .filter(d => depositFilterScope === 'all' || isSameMonth(d.date, settings.currentMonth, settings))
                   .sort((a, b) => b.date.localeCompare(a.date));
 
                 if (visibleDeposits.length === 0) {
@@ -3072,7 +3375,7 @@ export default function ManagerDashboard({
                       <DollarSign className="w-8 h-8 text-slate-300 stroke-[1.5]" />
                       <p className="font-medium text-slate-600">No member deposits recorded yet</p>
                       <p className="text-[11px] max-w-xs">
-                        Use the form on the left to record advance cash or digital deposits for {formatReadableMonth(settings.currentMonth)}.
+                        Use the form on the left to record advance cash or digital deposits for {formatReadableMonthWithPeriod(settings.currentMonth, settings)}.
                       </p>
                     </div>
                   );
@@ -3080,7 +3383,7 @@ export default function ManagerDashboard({
 
                 return visibleDeposits.map((dep) => {
                   const boarder = boarders.find(b => b.id === dep.boarderId);
-                  const isCurrentMonth = dep.date.startsWith(settings.currentMonth);
+                  const isCurrentMonth = isSameMonth(dep.date, settings.currentMonth, settings);
                   return (
                     <div key={dep.id} className="py-3 flex items-center justify-between gap-4 hover:bg-slate-50/50 px-2 rounded-lg transition-colors">
                       <div className="space-y-1">
@@ -3724,7 +4027,7 @@ export default function ManagerDashboard({
               {monthExtraBills.length === 0 ? (
                 <div className="p-4 border border-dashed border-slate-200 rounded-xl bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <p className="text-xs text-slate-500">
-                    No individual fines or extra charges recorded for {formatReadableMonth(settings.currentMonth)}.
+                    No individual fines or extra charges recorded for {formatReadableMonthWithPeriod(settings.currentMonth, settings)}.
                   </p>
                   <button
                     type="button"

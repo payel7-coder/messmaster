@@ -1,10 +1,118 @@
 import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, BoarderSummary, SpecialMeal, MealBreakdown, BoarderExtraBill } from './types';
 
+export interface BillingPeriod {
+  month: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DD
+  extendedDays: number;     // Days extended into the next calendar month (0..7)
+  shiftedStartDays: number; // Days shifted forward because previous month extended (0..7)
+  isExtended: boolean;
+  isShiftedStart: boolean;
+}
+
 /**
- * Checks if a YYYY-MM-DD date string belongs to the active YYYY-MM month.
+ * Adds (or subtracts) calendar days to a YYYY-MM-DD string using pure UTC arithmetic.
  */
-export function isSameMonth(dateStr: string, activeMonth: string): boolean {
-  return dateStr.startsWith(activeMonth);
+export function addDaysIso(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Returns the previous YYYY-MM month string.
+ */
+export function getPrevYearMonth(yearMonth: string): string {
+  const [y, m] = yearMonth.split('-').map(Number);
+  if (!y || !m) return yearMonth;
+  const dt = new Date(Date.UTC(y, m - 2, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Returns the next YYYY-MM month string.
+ */
+export function getNextYearMonth(yearMonth: string): string {
+  const [y, m] = yearMonth.split('-').map(Number);
+  if (!y || !m) return yearMonth;
+  const dt = new Date(Date.UTC(y, m, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Computes the effective billing period [startDate..endDate] for a YYYY-MM month,
+ * accounting for extended days on this month and any shifted start caused by the previous month extending.
+ */
+export function getBillingPeriod(
+  yearMonth: string,
+  settings?: Pick<MessSettings, 'extendedMonths'>
+): BillingPeriod {
+  const [y, m] = yearMonth.split('-').map(Number);
+  if (!y || !m) {
+    return {
+      month: yearMonth,
+      startDate: `${yearMonth}-01`,
+      endDate: `${yearMonth}-28`,
+      extendedDays: 0,
+      shiftedStartDays: 0,
+      isExtended: false,
+      isShiftedStart: false,
+    };
+  }
+  const calDays = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const rawExt = Number(settings?.extendedMonths?.[yearMonth] || 0);
+  const extendedDays = Math.max(0, Math.min(7, Math.floor(isNaN(rawExt) ? 0 : rawExt)));
+  const prevMonth = getPrevYearMonth(yearMonth);
+  const rawShift = Number(settings?.extendedMonths?.[prevMonth] || 0);
+  const shiftedStartDays = Math.max(0, Math.min(7, Math.floor(isNaN(rawShift) ? 0 : rawShift)));
+
+  let startDate = addDaysIso(`${yearMonth}-01`, shiftedStartDays);
+  const endDate = addDaysIso(`${yearMonth}-${String(calDays).padStart(2, '0')}`, extendedDays);
+  if (startDate > endDate) {
+    startDate = `${yearMonth}-01`;
+  }
+
+  return {
+    month: yearMonth,
+    startDate,
+    endDate,
+    extendedDays,
+    shiftedStartDays,
+    isExtended: extendedDays > 0,
+    isShiftedStart: shiftedStartDays > 0,
+  };
+}
+
+/**
+ * Checks if a YYYY-MM-DD date string belongs to the active YYYY-MM billing period.
+ */
+export function isSameMonth(
+  dateStr: string,
+  activeMonth: string,
+  settings?: Pick<MessSettings, 'extendedMonths'>
+): boolean {
+  if (!dateStr) return false;
+  const period = getBillingPeriod(activeMonth, settings);
+  if (!period.isExtended && !period.isShiftedStart) {
+    return dateStr.startsWith(activeMonth);
+  }
+  return dateStr >= period.startDate && dateStr <= period.endDate;
+}
+
+/**
+ * Checks if an individual boarder extra bill belongs to the active billing period,
+ * preventing spillover date double-counting across extended/shifted months.
+ */
+export function isExtraBillInMonth(
+  eb: BoarderExtraBill,
+  activeMonth: string,
+  settings?: Pick<MessSettings, 'extendedMonths'>
+): boolean {
+  if (eb.date) {
+    return isSameMonth(eb.date, activeMonth, settings);
+  }
+  return eb.month === activeMonth;
 }
 
 /**
@@ -22,17 +130,20 @@ export function calculateReport(
   specialMeals?: SpecialMeal[]
 ): MonthReport {
   const activeMonth = settings.currentMonth;
+  const period = getBillingPeriod(activeMonth, settings);
   const activeBoarders = boarders.filter(b => b.isActive);
   const activeBoarderIds = new Set(activeBoarders.map(b => b.id));
 
-  // Identify special meals active in this month
-  const monthSpecialMeals = (specialMeals || settings.specialMeals || []).filter(sm => isSameMonth(sm.date, activeMonth));
+  // Identify special meals active in this month's billing period
+  const monthSpecialMeals = (specialMeals || settings.specialMeals || []).filter(sm =>
+    isSameMonth(sm.date, activeMonth, settings)
+  );
   const specialBazaarIds = new Set(
     monthSpecialMeals.map(sm => sm.bazaarCostId).filter(Boolean) as string[]
   );
 
   // 1. Filter and Sum Regular Bazaar Costs (Excluding Special Feast Meals)
-  const filteredBazaar = bazaarCosts.filter(c => isSameMonth(c.date, activeMonth));
+  const filteredBazaar = bazaarCosts.filter(c => isSameMonth(c.date, activeMonth, settings));
   const regularBazaar = filteredBazaar.filter(c => !c.isSpecialMeal && !specialBazaarIds.has(c.id));
   const totalBazaarCost = regularBazaar.reduce((sum, item) => sum + item.amount, 0);
 
@@ -41,13 +152,13 @@ export function calculateReport(
     monthSpecialMeals.reduce((sum, sm) => sum + (sm.totalCost || 0), 0).toFixed(2)
   );
 
-  // Identify individual boarder extra bills / fines active in this month
-  const monthExtraBills: BoarderExtraBill[] = (settings.boarderExtraBills || []).filter(
-    eb => eb.month === activeMonth || isSameMonth(eb.date, activeMonth)
+  // Identify individual boarder extra bills / fines active in this month's billing period
+  const monthExtraBills: BoarderExtraBill[] = (settings.boarderExtraBills || []).filter(eb =>
+    isExtraBillInMonth(eb, activeMonth, settings)
   );
 
   // 2. Filter and Sum Meals
-  const filteredMeals = mealLogs.filter(log => isSameMonth(log.date, activeMonth));
+  const filteredMeals = mealLogs.filter(log => isSameMonth(log.date, activeMonth, settings));
   
   // Calculate total meals of all active boarders
   let totalMeals = 0;
@@ -92,7 +203,7 @@ export function calculateReport(
   const fixedCostShare = activeBoarders.length > 0 ? Number((totalFixedCost / activeBoarders.length).toFixed(2)) : 0;
 
   // 5. Filter and Sum Deposits
-  const filteredDeposits = deposits.filter(d => isSameMonth(d.date, activeMonth));
+  const filteredDeposits = deposits.filter(d => isSameMonth(d.date, activeMonth, settings));
   const boarderDeposits: Record<string, number> = {};
   
   boarders.forEach(b => {
@@ -163,6 +274,10 @@ export function calculateReport(
 
   return {
     month: activeMonth,
+    periodStart: period.startDate,
+    periodEnd: period.endDate,
+    extendedDays: period.extendedDays,
+    shiftedStartDays: period.shiftedStartDays,
     totalMeals: Number(totalMeals.toFixed(1)),
     totalBazaarCost,
     totalSpecialMealCost,
@@ -177,23 +292,51 @@ export function calculateReport(
 }
 
 /**
- * Gets dates for a given month (YYYY-MM).
- * Returns array of YYYY-MM-DD strings.
+ * Gets all dates for a given month's billing period (YYYY-MM),
+ * honoring extended days into the next month and shifted starts from the previous month.
  */
-export function getDatesInMonth(yearMonth: string): string[] {
-  const [yearStr, monthStr] = yearMonth.split('-');
-  const year = parseInt(yearStr, 10);
-  const month = parseInt(monthStr, 10); // 1-indexed (1-12)
-  
+export function getDatesInMonth(
+  yearMonth: string,
+  settings?: Pick<MessSettings, 'extendedMonths'>
+): string[] {
+  const { startDate, endDate } = getBillingPeriod(yearMonth, settings);
   const dates: string[] = [];
-  const daysInMonth = new Date(year, month, 0).getDate();
-  
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dayStr = d < 10 ? `0${d}` : `${d}`;
-    dates.push(`${yearMonth}-${dayStr}`);
+  let cur = startDate;
+  let guard = 0;
+  while (cur <= endDate && guard < 45) {
+    dates.push(cur);
+    cur = addDaysIso(cur, 1);
+    guard++;
   }
-  
   return dates;
+}
+
+/**
+ * Formats a compact day label for grids/sheets.
+ * Standard days render as "1".."31", while spillover next-month days render as "1/12", "2/12".
+ */
+export function formatBillingDayHeader(dateStr: string, activeMonth: string): string {
+  const dayNum = parseInt(dateStr.slice(8, 10), 10);
+  if (isNaN(dayNum)) return dateStr;
+  if (dateStr.startsWith(activeMonth)) {
+    return String(dayNum);
+  }
+  const monthNum = parseInt(dateStr.slice(5, 7), 10);
+  return isNaN(monthNum) ? String(dayNum) : `${dayNum}/${monthNum}`;
+}
+
+/**
+ * Formats YYYY-MM-DD concisely in UTC as "Dec 1".
+ */
+export function formatShortMonthDay(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
 }
 
 /**
@@ -201,12 +344,14 @@ export function getDatesInMonth(yearMonth: string): string[] {
  */
 export function formatReadableDate(dateStr: string): string {
   try {
-    const date = new Date(dateStr);
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const date = y && m && d ? new Date(Date.UTC(y, m - 1, d)) : new Date(dateStr);
     if (isNaN(date.getTime())) return dateStr;
     return date.toLocaleDateString('en-GB', {
       day: '2-digit',
       month: 'short',
-      year: 'numeric'
+      year: 'numeric',
+      timeZone: 'UTC',
     });
   } catch {
     return dateStr;
@@ -214,19 +359,42 @@ export function formatReadableDate(dateStr: string): string {
 }
 
 /**
- * Format month string (e.g. "2026-07" -> "July, 2026")
+ * Format month string (e.g. "2026-07" -> "July 2026")
  */
 export function formatReadableMonth(yearMonth: string): string {
   try {
     const [year, month] = yearMonth.split('-');
-    const date = new Date(parseInt(year), parseInt(month) - 1, 1);
+    const date = new Date(Date.UTC(parseInt(year, 10), parseInt(month, 10) - 1, 1));
     return date.toLocaleDateString('en-US', {
       month: 'long',
-      year: 'numeric'
+      year: 'numeric',
+      timeZone: 'UTC',
     });
   } catch {
     return yearMonth;
   }
+}
+
+/**
+ * Formats month label along with any active extension/shift annotation,
+ * e.g. "November 2026 (+1d · till Dec 1)" or "December 2026 (from Dec 2)".
+ */
+export function formatReadableMonthWithPeriod(
+  yearMonth: string,
+  settings?: Pick<MessSettings, 'extendedMonths'>
+): string {
+  const base = formatReadableMonth(yearMonth);
+  const period = getBillingPeriod(yearMonth, settings);
+  if (!period.isExtended && !period.isShiftedStart) {
+    return base;
+  }
+  if (period.isExtended && !period.isShiftedStart) {
+    return `${base} (+${period.extendedDays}d · till ${formatShortMonthDay(period.endDate)})`;
+  }
+  if (!period.isExtended && period.isShiftedStart) {
+    return `${base} (from ${formatShortMonthDay(period.startDate)})`;
+  }
+  return `${base} (${formatShortMonthDay(period.startDate)}–${formatShortMonthDay(period.endDate)}, +${period.extendedDays}d)`;
 }
 
 /**

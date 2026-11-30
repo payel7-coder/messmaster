@@ -16,7 +16,7 @@ import {
   Receipt
 } from 'lucide-react';
 import { Boarder, BoarderExtraBill, MessSettings } from '../types';
-import { compareBoardersByRoom, formatReadableDate, formatReadableMonth } from '../utils';
+import { compareBoardersByRoom, formatReadableDate, formatReadableMonthWithPeriod, getBillingPeriod, isExtraBillInMonth, isSameMonth } from '../utils';
 import { syncSettingsToFirestore } from '../services/firestoreService';
 
 interface BoarderExtraBillsModalProps {
@@ -87,7 +87,8 @@ export default function BoarderExtraBillsModal({
 }: BoarderExtraBillsModalProps) {
   const currentMonth = settings.currentMonth;
   const todayIso = new Date().toISOString().split('T')[0];
-  const defaultDate = todayIso.startsWith(currentMonth) ? todayIso : `${currentMonth}-01`;
+  const periodStart = getBillingPeriod(currentMonth, settings).startDate;
+  const defaultDate = isSameMonth(todayIso, currentMonth, settings) ? todayIso : periodStart;
 
   const sortedActiveBoarders = useMemo(
     () => boarders.filter(b => b.isActive).sort(compareBoardersByRoom),
@@ -96,9 +97,9 @@ export default function BoarderExtraBillsModal({
 
   const monthExtraBills = useMemo(() => {
     return (settings.boarderExtraBills || [])
-      .filter(eb => eb.month === currentMonth || eb.date.startsWith(currentMonth))
+      .filter(eb => isExtraBillInMonth(eb, currentMonth, settings))
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [settings.boarderExtraBills, currentMonth]);
+  }, [settings.boarderExtraBills, currentMonth, settings.extendedMonths]);
 
   const [viewMode, setViewMode] = useState<'create' | 'list'>(
     monthExtraBills.length === 0 ? 'create' : 'list'
@@ -115,9 +116,9 @@ export default function BoarderExtraBillsModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    setDate(todayIso.startsWith(currentMonth) ? todayIso : `${currentMonth}-01`);
+    setDate(isSameMonth(todayIso, currentMonth, settings) ? todayIso : periodStart);
     setFeedback(null);
-  }, [isOpen, currentMonth, todayIso]);
+  }, [isOpen, currentMonth, periodStart, settings.extendedMonths, todayIso]);
 
   if (!isOpen) return null;
 
@@ -182,7 +183,9 @@ export default function BoarderExtraBillsModal({
       return;
     }
 
-    const billMonth = date ? date.slice(0, 7) : currentMonth;
+    const billMonth = isSameMonth(date, currentMonth, settings)
+      ? currentMonth
+      : (date ? date.slice(0, 7) : currentMonth);
     const existingList = settings.boarderExtraBills || [];
     let updatedList: BoarderExtraBill[];
 
@@ -267,7 +270,7 @@ export default function BoarderExtraBillsModal({
                 Boarder Extra Bills & Fines
               </h3>
               <p className="text-[11px] text-slate-400">
-                Assign individual fines (e.g. missed bazaar duty ৳200) or personal charges for {formatReadableMonth(currentMonth)}
+                Assign individual fines (e.g. missed bazaar duty ৳200) or personal charges for {formatReadableMonthWithPeriod(currentMonth, settings)}
               </p>
             </div>
           </div>
@@ -548,7 +551,7 @@ export default function BoarderExtraBillsModal({
                 <div className="py-10 text-center border border-dashed border-slate-200 rounded-xl bg-slate-50/50 space-y-2.5">
                   <DollarSign className="w-8 h-8 text-slate-300 mx-auto" />
                   <p className="text-xs font-semibold text-slate-700">
-                    No extra bills or fines recorded for {formatReadableMonth(currentMonth)}.
+                    No extra bills or fines recorded for {formatReadableMonthWithPeriod(currentMonth, settings)}.
                   </p>
                   <button
                     type="button"

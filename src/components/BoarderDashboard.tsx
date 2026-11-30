@@ -27,7 +27,17 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { Boarder, Deposit, DailyMealLog, MonthReport, BoarderSummary, MessSettings, BazaarCost, MiscellaneousCosts } from '../types';
-import { formatReadableDate, formatReadableMonth, didBoarderEatBreakfast, getDatesInMonth, getBoarderMealBreakdown, getMealSheetDisplayNote } from '../utils';
+import {
+  formatReadableDate,
+  formatReadableMonthWithPeriod,
+  didBoarderEatBreakfast,
+  getDatesInMonth,
+  getBoarderMealBreakdown,
+  getMealSheetDisplayNote,
+  formatBillingDayHeader,
+  isSameMonth,
+  isExtraBillInMonth,
+} from '../utils';
 
 interface BoarderDashboardProps {
   boarder: Boarder;
@@ -86,14 +96,14 @@ export default function BoarderDashboard({
     balance: 0,
   } as BoarderSummary;
 
-  // Filter deposits of this specific boarder for the active month
+  // Filter deposits of this specific boarder for the active billing period
   const myDeposits = deposits
-    .filter(d => d.boarderId === boarder.id && d.date.startsWith(report.month))
+    .filter(d => d.boarderId === boarder.id && isSameMonth(d.date, report.month, settings))
     .sort((a, b) => b.date.localeCompare(a.date));
 
-  // Filter meal logs of this specific boarder for the active month
+  // Filter meal logs of this specific boarder for the active billing period
   const myMealLogs = mealLogs
-    .filter(log => log.date.startsWith(report.month))
+    .filter(log => isSameMonth(log.date, report.month, settings))
     .map(log => ({
       date: log.date,
       count: log.meals[boarder.id] || 0,
@@ -120,28 +130,27 @@ export default function BoarderDashboard({
   const hasSpecialMeal = (summary.specialMealCost || 0) > 0;
   const myExtraBills = (
     report.extraBills ||
-    (settings?.boarderExtraBills || []).filter(
-      eb => eb.month === report.month || (eb.date && eb.date.startsWith(report.month))
-    )
+    (settings?.boarderExtraBills || []).filter(eb => isExtraBillInMonth(eb, report.month, settings))
   )
     .filter(eb => eb.boarderId === boarder.id)
     .sort((a, b) => b.date.localeCompare(a.date));
   const hasExtraBills = (summary.extraBillCost || 0) > 0;
 
-  // Build Monthly Meal Calendar data for report.month
-  const monthDates = getDatesInMonth(report.month);
-  const [calYearStr, calMonthStr] = report.month.split('-');
-  const firstWeekdayOffset = new Date(parseInt(calYearStr, 10), parseInt(calMonthStr, 10) - 1, 1).getDay();
+  // Build Monthly Meal Calendar data for report.month (aligns weekday to true period start date)
+  const monthDates = getDatesInMonth(report.month, settings);
+  const firstDateStr = monthDates[0] || `${report.month}-01`;
+  const [calY, calM, calD] = firstDateStr.split('-').map(Number);
+  const firstWeekdayOffset = new Date(Date.UTC(calY, calM - 1, calD)).getUTCDay();
   const todayIso = new Date().toISOString().split('T')[0];
 
   const monthLogsByDate = new Map<string, DailyMealLog>();
   mealLogs.forEach(log => {
-    if (log.date.startsWith(report.month)) {
+    if (isSameMonth(log.date, report.month, settings)) {
       monthLogsByDate.set(log.date, log);
     }
   });
 
-  const calendarDays = monthDates.map((dateStr, idx) => {
+  const calendarDays = monthDates.map((dateStr) => {
     const log = monthLogsByDate.get(dateStr);
     const total = log ? Number(log.meals?.[boarder.id] || 0) : 0;
     const breakdown = getBoarderMealBreakdown(log, boarder.id);
@@ -149,7 +158,8 @@ export default function BoarderDashboard({
     const breakfastServings = breakdown.breakfast > 0 ? Math.round((breakdown.breakfast / 0.5) * 10) / 10 : 0;
     return {
       dateStr,
-      dayNumber: idx + 1,
+      dayNumber: formatBillingDayHeader(dateStr, report.month),
+      isSpillover: !dateStr.startsWith(report.month),
       hasLog,
       total,
       breakfast: breakdown.breakfast,
@@ -190,7 +200,7 @@ export default function BoarderDashboard({
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 font-medium">
             <span className="text-blue-400 font-semibold">Boarder Statement</span>
             <span aria-hidden="true">·</span>
-            <span>{formatReadableMonth(report.month)}</span>
+            <span>{formatReadableMonthWithPeriod(report.month, settings)}</span>
             {boarder.roomNo && (
               <>
                 <span aria-hidden="true">·</span>
@@ -208,7 +218,7 @@ export default function BoarderDashboard({
             Assalamu Alaikum, {boarder.name}
           </h2>
           <p className="text-slate-300 text-sm mt-1.5 leading-relaxed">
-            Personal meal consumption, itemized utility share, and closing balance for <span className="font-semibold text-white">{formatReadableMonth(report.month)}</span>.
+            Personal meal consumption, itemized utility share, and closing balance for <span className="font-semibold text-white">{formatReadableMonthWithPeriod(report.month, settings)}</span>.
           </p>
         </div>
 
@@ -462,7 +472,7 @@ export default function BoarderDashboard({
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                Monthly Meal Calendar · {formatReadableMonth(report.month)}
+                Monthly Meal Calendar · {formatReadableMonthWithPeriod(report.month, settings)}
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Daily Breakfast, Lunch & Dinner icons at a glance — click any day to inspect details
@@ -532,9 +542,11 @@ export default function BoarderDashboard({
                       ? 'bg-blue-50/50 border-blue-500 ring-1 ring-blue-500/30'
                       : day.isToday
                         ? 'bg-slate-50 border-slate-400 hover:border-slate-500'
-                        : day.total > 0
-                          ? 'bg-white border-slate-200/90 hover:border-slate-300'
-                          : 'bg-slate-50/60 border-slate-200/60 hover:border-slate-300'
+                        : day.isSpillover
+                          ? 'bg-blue-50/25 border-blue-200/80 hover:border-blue-300'
+                          : day.total > 0
+                            ? 'bg-white border-slate-200/90 hover:border-slate-300'
+                            : 'bg-slate-50/60 border-slate-200/60 hover:border-slate-300'
                   }`}
                 >
                   {/* Day Number + Daily Total Badge */}
@@ -542,9 +554,11 @@ export default function BoarderDashboard({
                     <span className={`font-mono tabular-nums text-[11px] sm:text-xs font-bold leading-none ${
                       day.isToday
                         ? 'text-blue-700'
-                        : day.total > 0
-                          ? 'text-slate-800'
-                          : 'text-slate-400'
+                        : day.isSpillover
+                          ? 'text-blue-700'
+                          : day.total > 0
+                            ? 'text-slate-800'
+                            : 'text-slate-400'
                     }`}>
                       {day.dayNumber}
                     </span>
@@ -1032,7 +1046,7 @@ export default function BoarderDashboard({
                       Official Monthly Meal Voucher & Financial Slip
                     </p>
                     <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500 font-mono">
-                      <span>Month: <strong>{formatReadableMonth(report.month)}</strong></span>
+                      <span>Month: <strong>{formatReadableMonthWithPeriod(report.month, settings)}</strong></span>
                       {boarder.roomNo && (
                         <>
                           <span>•</span>

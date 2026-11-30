@@ -20,7 +20,17 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { Boarder, DailyMealLog, MessSettings, BreakfastFineRecord } from '../types';
-import { formatReadableDate, formatReadableMonth, getDatesInMonth, didBoarderEatBreakfast, getBreakfastMealCount, getBoarderMealBreakdown, stripBreakfastFineFromNote } from '../utils';
+import {
+  formatReadableDate,
+  formatReadableMonthWithPeriod,
+  getDatesInMonth,
+  didBoarderEatBreakfast,
+  getBreakfastMealCount,
+  getBoarderMealBreakdown,
+  stripBreakfastFineFromNote,
+  formatBillingDayHeader,
+  isSameMonth,
+} from '../utils';
 import { syncMealLogToFirestore, deleteMealLogFromFirestore, syncSettingsToFirestore } from '../services/firestoreService';
 
 interface BreakfastAuditModalProps {
@@ -46,7 +56,7 @@ export default function BreakfastAuditModal({
 
   const currentMonth = settings.currentMonth;
   const minRequiredDays = settings.minBreakfastDays || 16;
-  const datesInMonth = useMemo(() => getDatesInMonth(currentMonth), [currentMonth]);
+  const datesInMonth = useMemo(() => getDatesInMonth(currentMonth, settings), [currentMonth, settings.extendedMonths]);
   const lastDateInMonth = datesInMonth[datesInMonth.length - 1] || `${currentMonth}-28`;
 
   // Filter state
@@ -54,7 +64,7 @@ export default function BreakfastAuditModal({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTargetDate, setSelectedTargetDate] = useState<string>(() => {
     const today = new Date().toISOString().split('T')[0];
-    return today.startsWith(currentMonth) ? today : lastDateInMonth;
+    return isSameMonth(today, currentMonth, settings) ? today : lastDateInMonth;
   });
   
   // Custom threshold edit state
@@ -72,8 +82,8 @@ export default function BreakfastAuditModal({
 
   // Month-filtered meal logs
   const monthMealLogs = useMemo(() => {
-    return mealLogs.filter(log => log.date.startsWith(currentMonth));
-  }, [mealLogs, currentMonth]);
+    return mealLogs.filter(log => isSameMonth(log.date, currentMonth, settings));
+  }, [mealLogs, currentMonth, settings.extendedMonths]);
 
   // Existing applied fines for current month
   const currentMonthFines = useMemo(() => {
@@ -419,7 +429,7 @@ export default function BreakfastAuditModal({
                   Breakfast Audit & Minimum Meal Penalty
                 </h2>
                 <span className="text-[11px] font-mono font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full border border-amber-200">
-                  {formatReadableMonth(currentMonth)}
+                  {formatReadableMonthWithPeriod(currentMonth, settings)}
                 </span>
               </div>
               <p className="text-xs text-slate-500">
@@ -837,7 +847,7 @@ export default function BreakfastAuditModal({
                       <div className="p-4 border-t border-slate-100 bg-slate-50/70 rounded-b-xl space-y-3 animate-fadeIn">
                         <div className="flex items-center justify-between text-[11px] text-slate-600">
                           <span className="font-semibold">
-                            Full Calendar Breakfast Audit for {formatReadableMonth(currentMonth)}:
+                            Full Calendar Breakfast Audit for {formatReadableMonthWithPeriod(currentMonth, settings)}:
                           </span>
                           <div className="flex items-center gap-3 text-[10px]">
                             <span className="flex items-center gap-1 text-emerald-700 font-bold">
@@ -854,7 +864,8 @@ export default function BreakfastAuditModal({
                         {/* Calendar Day Grid */}
                         <div className="grid grid-cols-7 sm:grid-cols-10 md:grid-cols-16 gap-1.5">
                           {datesInMonth.map((dateStr) => {
-                            const dayNum = parseInt(dateStr.split('-')[2], 10);
+                            const dayLabel = formatBillingDayHeader(dateStr, currentMonth);
+                            const isSpillover = !dateStr.startsWith(currentMonth);
                             const didEat = item.attendedDates.includes(dateStr);
                             const dayLog = monthMealLogs.find(l => l.date === dateStr);
                             const count = dayLog?.meals[item.boarder.id] || 0;
@@ -872,11 +883,13 @@ export default function BreakfastAuditModal({
                                 className={`p-1.5 rounded-lg border text-center transition-all ${
                                   didEat
                                     ? 'bg-emerald-50 border-emerald-200 text-emerald-800 font-bold shadow-2xs'
-                                    : 'bg-white border-slate-200 text-slate-400 font-normal'
+                                    : isSpillover
+                                      ? 'bg-blue-50/40 border-blue-200/70 text-slate-500 font-normal'
+                                      : 'bg-white border-slate-200 text-slate-400 font-normal'
                                 }`}
                               >
                                 <div className="text-[9px] uppercase font-mono flex items-center justify-center gap-0.5">
-                                  <span>{dayNum}</span>
+                                  <span>{dayLabel}</span>
                                   {bServings >= 2 && (
                                     <span className="text-[8px] text-amber-700 font-bold">{bServings}x</span>
                                   )}
@@ -914,7 +927,7 @@ export default function BreakfastAuditModal({
         {/* Modal Footer */}
         <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between">
           <span className="text-xs text-slate-500 font-medium">
-            Active Month: <strong className="text-slate-800 font-semibold">{formatReadableMonth(currentMonth)}</strong>
+            Active Month: <strong className="text-slate-800 font-semibold">{formatReadableMonthWithPeriod(currentMonth, settings)}</strong>
           </span>
           <button
             onClick={onClose}

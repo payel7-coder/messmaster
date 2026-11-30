@@ -17,7 +17,7 @@ import {
   Languages
 } from 'lucide-react';
 import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport } from '../types';
-import { formatReadableDate, formatReadableMonth } from '../utils';
+import { formatReadableDate, formatReadableMonthWithPeriod, isSameMonth } from '../utils';
 import { generateMonthlyReportPdf, generateSlipsOnlyPdf } from '../utils/pdfGenerator';
 
 interface PrintablePdfReportModalProps {
@@ -61,12 +61,12 @@ export default function PrintablePdfReportModal({
 
   if (!isOpen) return null;
 
-  const activeMonthStr = formatReadableMonth(report.month);
+  const activeMonthStr = formatReadableMonthWithPeriod(report.month, settings);
   const activeBoarders = boarders.filter(b => b.isActive);
   const hasSpecialFeast = (report.totalSpecialMealCost || 0) > 0;
   const grandTotalSpent = report.totalBazaarCost + report.totalFixedCost + (report.totalSpecialMealCost || 0);
   const netMessBalance = report.totalDeposits - grandTotalSpent;
-  const currentMonthBazaars = bazaarCosts.filter(b => b.date.startsWith(report.month));
+  const currentMonthBazaars = bazaarCosts.filter(b => isSameMonth(b.date, report.month, settings));
 
   // High-Fidelity Pure Vector Full PDF Export (Direct Download)
   const handleDownloadFullPdf = () => {

@@ -20,7 +20,7 @@ import {
   Receipt
 } from 'lucide-react';
 import { Boarder, MessSettings, SpecialMeal, BazaarCost } from '../types';
-import { formatReadableDate, formatReadableMonth, getDatesInMonth } from '../utils';
+import { formatReadableDate, formatReadableMonthWithPeriod, getDatesInMonth, isSameMonth } from '../utils';
 import { syncSettingsToFirestore, syncBazaarToFirestore } from '../services/firestoreService';
 
 interface SpecialMealModalProps {
@@ -45,15 +45,15 @@ export default function SpecialMealModal({
   if (!isOpen) return null;
 
   const currentMonth = settings.currentMonth;
-  const datesInMonth = useMemo(() => getDatesInMonth(currentMonth), [currentMonth]);
+  const datesInMonth = useMemo(() => getDatesInMonth(currentMonth, settings), [currentMonth, settings.extendedMonths]);
   const lastDateInMonth = datesInMonth[datesInMonth.length - 1] || `${currentMonth}-31`;
 
   const activeBoarders = useMemo(() => boarders.filter(b => b.isActive), [boarders]);
 
   // Active month's special meals
   const monthSpecialMeals = useMemo(() => {
-    return (settings.specialMeals || []).filter(sm => sm.date.startsWith(currentMonth));
-  }, [settings.specialMeals, currentMonth]);
+    return (settings.specialMeals || []).filter(sm => isSameMonth(sm.date, currentMonth, settings));
+  }, [settings.specialMeals, currentMonth, settings.extendedMonths]);
 
   // Form mode: 'list' | 'add' | 'edit'
   const [viewMode, setViewMode] = useState<'list' | 'create'>(monthSpecialMeals.length === 0 ? 'create' : 'list');
@@ -227,7 +227,7 @@ export default function SpecialMealModal({
                   Special Meal & Feast Manager (স্পেশাল ফিস্ট বণ্টন)
                 </h2>
                 <span className="text-[11px] font-mono font-bold bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full border border-purple-200">
-                  {formatReadableMonth(currentMonth)}
+                  {formatReadableMonthWithPeriod(currentMonth, settings)}
                 </span>
               </div>
               <p className="text-xs text-slate-500">
@@ -304,7 +304,7 @@ export default function SpecialMealModal({
               {monthSpecialMeals.length === 0 ? (
                 <div className="text-center py-12 px-4 bg-slate-50 rounded-xl border border-slate-200 text-slate-400">
                   <UtensilsCrossed className="w-10 h-10 mx-auto mb-2 text-slate-300" />
-                  <p className="text-xs font-bold text-slate-700">No Special Meals Recorded for {formatReadableMonth(currentMonth)}</p>
+                  <p className="text-xs font-bold text-slate-700">No Special Meals Recorded for {formatReadableMonthWithPeriod(currentMonth, settings)}</p>
                   <p className="text-[11px] text-slate-500 mt-1 max-w-md mx-auto">
                     Did you eat a special meal on the last day or host a feast? Click <strong>"Add New Special Meal"</strong> to distribute the cost only among participating boarders without inflating the general meal rate.
                   </p>
@@ -688,7 +688,7 @@ export default function SpecialMealModal({
         {/* Modal Footer */}
         <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between">
           <span className="text-xs text-slate-500 font-medium">
-            Active Month: <strong className="text-slate-800 font-semibold">{formatReadableMonth(currentMonth)}</strong>
+            Active Month: <strong className="text-slate-800 font-semibold">{formatReadableMonthWithPeriod(currentMonth, settings)}</strong>
           </span>
           <button
             onClick={onClose}

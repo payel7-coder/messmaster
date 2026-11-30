@@ -15,14 +15,15 @@ import {
   User,
   Home
 } from 'lucide-react';
-import { Boarder, Deposit, DailyMealLog } from '../types';
-import { formatReadableDate } from '../utils';
+import { Boarder, Deposit, DailyMealLog, MessSettings } from '../types';
+import { formatReadableDate, isSameMonth } from '../utils';
 
 interface RecentActivitiesSectionProps {
   deposits: Deposit[];
   mealLogs: DailyMealLog[];
   boarders: Boarder[];
   currentMonth: string;
+  settings?: MessSettings;
   onNavigateToTab: (tab: 'deposits' | 'meals') => void;
   onSelectMealDate: (date: string) => void;
 }
@@ -53,6 +54,7 @@ export default function RecentActivitiesSection({
   mealLogs,
   boarders,
   currentMonth,
+  settings,
   onNavigateToTab,
   onSelectMealDate
 }: RecentActivitiesSectionProps) {
@@ -92,7 +94,7 @@ export default function RecentActivitiesSection({
 
     // 1. Process Deposits
     deposits.forEach((dep) => {
-      if (scopeMonthOnly && !dep.date.startsWith(currentMonth)) {
+      if (scopeMonthOnly && !isSameMonth(dep.date, currentMonth, settings)) {
         return;
       }
 
@@ -123,7 +125,7 @@ export default function RecentActivitiesSection({
 
     // 2. Process Meal Logs (only days with meals entered or notes)
     mealLogs.forEach((log) => {
-      if (scopeMonthOnly && !log.date.startsWith(currentMonth)) {
+      if (scopeMonthOnly && !isSameMonth(log.date, currentMonth, settings)) {
         return;
       }
 
@@ -169,7 +171,7 @@ export default function RecentActivitiesSection({
     });
 
     return list;
-  }, [deposits, mealLogs, boarders, currentMonth, scopeMonthOnly]);
+  }, [deposits, mealLogs, boarders, currentMonth, settings, scopeMonthOnly]);
 
   // Filter based on selected filter and search query
   const filteredActivities = useMemo(() => {

@@ -11,6 +11,7 @@ import {
 } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, RegisteredManager } from '../types';
+import { isSameMonth } from '../utils';
 
 // Collection references
 export const BOARDERS_COL = 'boarders';
@@ -420,10 +421,11 @@ export async function seedFirestore(data: {
 export async function wipeFirestoreDatabase(options: { 
   wipeAll: boolean; 
   currentMonthOnly?: string;
+  billingSettings?: MessSettings;
   defaultSettings?: MessSettings;
   defaultMiscCosts?: MiscellaneousCosts;
 }): Promise<void> {
-  const { wipeAll, currentMonthOnly, defaultSettings, defaultMiscCosts } = options;
+  const { wipeAll, currentMonthOnly, billingSettings, defaultSettings, defaultMiscCosts } = options;
 
   try {
     if (wipeAll) {
@@ -460,19 +462,19 @@ export async function wipeFirestoreDatabase(options: {
       const batch = writeBatch(db);
       depositsSnap.docs.forEach(d => {
         const data = d.data() as Deposit;
-        if (data.date && data.date.startsWith(currentMonthOnly)) {
+        if (data.date && isSameMonth(data.date, currentMonthOnly, billingSettings)) {
           batch.delete(d.ref);
         }
       });
       bazaarSnap.docs.forEach(d => {
         const data = d.data() as BazaarCost;
-        if (data.date && data.date.startsWith(currentMonthOnly)) {
+        if (data.date && isSameMonth(data.date, currentMonthOnly, billingSettings)) {
           batch.delete(d.ref);
         }
       });
       mealsSnap.docs.forEach(d => {
         const data = d.data() as DailyMealLog;
-        if (data.date && data.date.startsWith(currentMonthOnly)) {
+        if (data.date && isSameMonth(data.date, currentMonthOnly, billingSettings)) {
           batch.delete(d.ref);
         }
       });

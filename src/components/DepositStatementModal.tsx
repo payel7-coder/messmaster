@@ -11,7 +11,7 @@ import {
   CreditCard
 } from 'lucide-react';
 import { Boarder, Deposit, MessSettings, MonthReport } from '../types';
-import { compareBoardersByRoom, formatReadableDate, formatReadableMonth } from '../utils';
+import { compareBoardersByRoom, formatReadableDate, formatReadableMonthWithPeriod, isSameMonth } from '../utils';
 import { generateBoardersDepositStatementPdf } from '../utils/pdfGenerator';
 
 interface DepositStatementModalProps {
@@ -45,14 +45,14 @@ export default function DepositStatementModal({
   const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
-  const activeMonthStr = formatReadableMonth(settings.currentMonth);
+  const activeMonthStr = formatReadableMonthWithPeriod(settings.currentMonth, settings);
 
   const scopedDeposits = useMemo(() => {
     return (scope === 'all'
       ? [...deposits]
-      : deposits.filter(d => d.date.startsWith(settings.currentMonth))
+      : deposits.filter(d => isSameMonth(d.date, settings.currentMonth, settings))
     ).sort((a, b) => b.date.localeCompare(a.date));
-  }, [deposits, scope, settings.currentMonth]);
+  }, [deposits, scope, settings.currentMonth, settings.extendedMonths]);
 
   const depositsByBoarder = useMemo(() => {
     const map: Record<string, Deposit[]> = {};

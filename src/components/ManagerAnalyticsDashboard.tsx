@@ -29,7 +29,14 @@ import {
   ExternalLink
 } from 'lucide-react';
 import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, BoarderSummary, SpecialMeal } from '../types';
-import { formatReadableDate, formatReadableMonth, didBoarderEatBreakfast } from '../utils';
+import {
+  formatReadableDate,
+  formatReadableMonthWithPeriod,
+  didBoarderEatBreakfast,
+  getDatesInMonth,
+  formatBillingDayHeader,
+  isSameMonth,
+} from '../utils';
 
 interface ManagerAnalyticsDashboardProps {
   boarders: Boarder[];
@@ -68,28 +75,27 @@ export default function ManagerAnalyticsDashboard({
   const [copiedMemberId, setCopiedMemberId] = useState<string | null>(null);
   const [hoveredChartDay, setHoveredChartDay] = useState<{
     date: string;
-    dayNum: number;
+    dayNum: string;
     meals: number;
     bazaar: number;
     eatersCount: number;
   } | null>(null);
 
-  // Month parsing
-  const [yearStr, monthStr] = settings.currentMonth.split('-');
-  const year = parseInt(yearStr, 10);
-  const month = parseInt(monthStr, 10);
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const activeMonthStr = formatReadableMonth(settings.currentMonth);
+  // Billing-period dates (honors extended days and shifted month starts)
+  const monthDateStrings = useMemo(
+    () => getDatesInMonth(settings.currentMonth, settings),
+    [settings.currentMonth, settings.extendedMonths]
+  );
+  const daysInMonth = Math.max(1, monthDateStrings.length);
+  const activeMonthStr = formatReadableMonthWithPeriod(settings.currentMonth, settings);
 
-  // All dates of active month
+  // All dates of active billing period
   const allMonthDates = useMemo(() => {
-    const list: { date: string; day: number }[] = [];
-    for (let d = 1; d <= daysInMonth; d++) {
-      const padded = d < 10 ? `0${d}` : `${d}`;
-      list.push({ date: `${settings.currentMonth}-${padded}`, day: d });
-    }
-    return list;
-  }, [daysInMonth, settings.currentMonth]);
+    return monthDateStrings.map(date => ({
+      date,
+      day: formatBillingDayHeader(date, settings.currentMonth),
+    }));
+  }, [monthDateStrings, settings.currentMonth]);
 
   // Filter dates based on timeframe
   const filteredDates = useMemo(() => {
@@ -105,20 +111,20 @@ export default function ManagerAnalyticsDashboard({
 
   // Current month's records
   const currentMonthBazaars = useMemo(() => {
-    return bazaarCosts.filter(b => b.date.startsWith(settings.currentMonth));
-  }, [bazaarCosts, settings.currentMonth]);
+    return bazaarCosts.filter(b => isSameMonth(b.date, settings.currentMonth, settings));
+  }, [bazaarCosts, settings.currentMonth, settings.extendedMonths]);
 
   const currentMonthDeposits = useMemo(() => {
-    return deposits.filter(d => d.date.startsWith(settings.currentMonth));
-  }, [deposits, settings.currentMonth]);
+    return deposits.filter(d => isSameMonth(d.date, settings.currentMonth, settings));
+  }, [deposits, settings.currentMonth, settings.extendedMonths]);
 
   const currentMonthLogs = useMemo(() => {
-    return mealLogs.filter(l => l.date.startsWith(settings.currentMonth));
-  }, [mealLogs, settings.currentMonth]);
+    return mealLogs.filter(l => isSameMonth(l.date, settings.currentMonth, settings));
+  }, [mealLogs, settings.currentMonth, settings.extendedMonths]);
 
   const currentMonthSpecialMeals = useMemo(() => {
-    return (settings.specialMeals || []).filter(sm => sm.date.startsWith(settings.currentMonth));
-  }, [settings.specialMeals, settings.currentMonth]);
+    return (settings.specialMeals || []).filter(sm => isSameMonth(sm.date, settings.currentMonth, settings));
+  }, [settings.specialMeals, settings.currentMonth, settings.extendedMonths]);
 
   // Financial calculations
   const totalBazaarSpent = report.totalBazaarCost;

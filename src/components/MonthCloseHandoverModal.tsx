@@ -26,7 +26,7 @@ import {
   MonthClosureRecord,
   MiscellaneousCosts 
 } from '../types';
-import { formatReadableMonth } from '../utils';
+import { formatReadableMonth, formatReadableMonthWithPeriod, getBillingPeriod } from '../utils';
 
 interface MonthCloseHandoverModalProps {
   isOpen: boolean;
@@ -57,7 +57,7 @@ export default function MonthCloseHandoverModal({
   onConfirmHandover,
   onOpenPdfModal,
 }: MonthCloseHandoverModalProps) {
-  const activeMonthStr = formatReadableMonth(report.month);
+  const activeMonthStr = formatReadableMonthWithPeriod(report.month, settings);
 
   // Compute next month default string (e.g. "2026-11" -> "2026-12", "2026-12" -> "2027-01")
   const defaultNextMonth = useMemo(() => {
@@ -155,9 +155,10 @@ export default function MonthCloseHandoverModal({
         handoverNotes: handoverNotes.trim() || undefined,
       };
 
-      // Prepare carryover deposits if option A is chosen
+      // Prepare carryover deposits if option A is chosen (date anchored to shifted start of next billing period)
       let carryForwardDeposits: Deposit[] | undefined = undefined;
       if (settlementType === 'carried_forward') {
+        const nextPeriodStart = getBillingPeriod(nextMonth, settings).startDate;
         carryForwardDeposits = report.boardersReport
           .filter(b => b.balance !== 0)
           .map(b => {
@@ -166,10 +167,10 @@ export default function MonthCloseHandoverModal({
               id: `carry_${report.month}_${b.boarderId}_${Date.now().toString().slice(-4)}`,
               boarderId: b.boarderId,
               amount: b.balance, // positive or negative opening balance
-              date: `${nextMonth}-01`,
+              date: nextPeriodStart,
               note: isCredit
-                ? `পূর্ববর্তী মাসের উদ্বৃত্ত / Opening Surplus from ${formatReadableMonth(report.month)}`
-                : `পূর্ববর্তী মাসের বকেয়া / Opening Due from ${formatReadableMonth(report.month)}`,
+                ? `পূর্ববর্তী মাসের উদ্বৃত্ত / Opening Surplus from ${activeMonthStr}`
+                : `পূর্ববর্তী মাসের বকেয়া / Opening Due from ${activeMonthStr}`,
               createdAt: new Date().toISOString(),
             };
           });
