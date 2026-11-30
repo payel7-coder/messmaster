@@ -67,7 +67,8 @@
         "houseRent": { "type": "number" },
         "otherCosts": { "type": "number" },
         "customBills": { "type": "array" },
-        "paidFromCash": { "type": "object" }
+        "paidFromCash": { "type": "object" },
+        "paidAmounts": { "type": "object" }
       },
       "required": ["cookerBill", "utilityBill", "gasBill", "wifiBill", "houseRent", "otherCosts"]
     },

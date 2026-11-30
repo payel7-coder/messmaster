@@ -58,6 +58,10 @@ import {
   isExtraBillInMonth,
   didBoarderEatBreakfast,
   getBoarderMealBreakdown,
+  getStandardFixedBillPaidAmount,
+  getCustomFixedBillPaidAmount,
+  getTotalFixedBillsPaidFromCash,
+  getTotalFixedBillsDue,
 } from '../utils';
 import PrintablePdfReportModal from './PrintablePdfReportModal';
 import BoarderMealSheetModal from './BoarderMealSheetModal';
@@ -629,23 +633,59 @@ export default function ManagerDashboard({
   };
 
   const handleUpdateStandardFixedCost = (field: StandardFixedBillKey, val: number) => {
-    const updated = {
+    const nextTotal = isNaN(val) ? 0 : Math.max(0, val);
+    const currentPaidAmounts = { ...(miscCosts.paidAmounts || {}) };
+    const currentPaidFlags = { ...(miscCosts.paidFromCash || {}) };
+    if (typeof currentPaidAmounts[field] === 'number') {
+      const clamped = Math.min(nextTotal, Math.max(0, currentPaidAmounts[field]!));
+      currentPaidAmounts[field] = clamped;
+      currentPaidFlags[field] = clamped > 0;
+    }
+    const updated: MiscellaneousCosts = {
       ...miscCosts,
-      [field]: isNaN(val) ? 0 : Math.max(0, val)
+      [field]: nextTotal,
+      paidFromCash: currentPaidFlags,
+      paidAmounts: currentPaidAmounts,
+    };
+    setMiscCosts(updated);
+    syncMiscCostsToFirestore(updated);
+  };
+
+  const handleUpdateStandardFixedPaidAmount = (field: StandardFixedBillKey, paidVal: number) => {
+    const total = Math.max(0, Number(miscCosts[field]) || 0);
+    const cleanPaid = Math.min(total, Math.max(0, isNaN(paidVal) ? 0 : paidVal));
+    const updated: MiscellaneousCosts = {
+      ...miscCosts,
+      paidFromCash: {
+        ...(miscCosts.paidFromCash || {}),
+        [field]: cleanPaid > 0,
+      },
+      paidAmounts: {
+        ...(miscCosts.paidAmounts || {}),
+        [field]: cleanPaid,
+      },
     };
     setMiscCosts(updated);
     syncMiscCostsToFirestore(updated);
   };
 
   const handleToggleStandardFixedPaidFromCash = (field: StandardFixedBillKey, paid: boolean) => {
+    const total = Math.max(0, Number(miscCosts[field]) || 0);
     const currentPaid = miscCosts.paidFromCash || {};
+    const currentPaidAmounts = { ...(miscCosts.paidAmounts || {}) };
+    if (paid) {
+      currentPaidAmounts[field] = total;
+    } else {
+      currentPaidAmounts[field] = 0;
+    }
     const updatedPaid = {
       ...currentPaid,
       [field]: paid
     };
     const updated: MiscellaneousCosts = {
       ...miscCosts,
-      paidFromCash: updatedPaid
+      paidFromCash: updatedPaid,
+      paidAmounts: currentPaidAmounts,
     };
     setMiscCosts(updated);
     syncMiscCostsToFirestore(updated);
@@ -655,6 +695,7 @@ export default function ManagerDashboard({
   const [newFixedCategoryName, setNewFixedCategoryName] = useState<string>('');
   const [newFixedCategoryAmount, setNewFixedCategoryAmount] = useState<string>('');
   const [newFixedCategoryPaidFromCash, setNewFixedCategoryPaidFromCash] = useState<boolean>(false);
+  const [newFixedCategoryPaidAmount, setNewFixedCategoryPaidAmount] = useState<string>('');
   const [customFixedError, setCustomFixedError] = useState<string | null>(null);
   const [customFixedSuccess, setCustomFixedSuccess] = useState<string | null>(null);
   const [showAddCustomForm, setShowAddCustomForm] = useState<boolean>(false);
@@ -682,11 +723,20 @@ export default function ManagerDashboard({
       return;
     }
 
+    let initialPaid = 0;
+    if (newFixedCategoryPaidFromCash) {
+      const parsedPartial = parseFloat(newFixedCategoryPaidAmount);
+      initialPaid = !isNaN(parsedPartial) && newFixedCategoryPaidAmount.trim() !== ''
+        ? Math.min(amt, Math.max(0, parsedPartial))
+        : amt;
+    }
+
     const newBill: CustomFixedBill = {
       id: `cb_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       name,
       amount: amt,
-      paidFromCash: newFixedCategoryPaidFromCash
+      paidFromCash: initialPaid > 0,
+      paidAmount: initialPaid > 0 ? initialPaid : undefined,
     };
 
     const updatedBills = [...(miscCosts.customBills || []), newBill];
@@ -700,15 +750,45 @@ export default function ManagerDashboard({
     setNewFixedCategoryName('');
     setNewFixedCategoryAmount('');
     setNewFixedCategoryPaidFromCash(false);
-    setCustomFixedSuccess(`Added category "${name}" (৳${amt}) to shared fixed bills${newBill.paidFromCash ? ' [Paid from Cash]' : ''}!`);
+    setNewFixedCategoryPaidAmount('');
+    setCustomFixedSuccess(
+      `Added category "${name}" (৳${amt})${
+        initialPaid > 0 && initialPaid < amt
+          ? ` [Paid ৳${initialPaid} · Due ৳${amt - initialPaid}]`
+          : initialPaid >= amt && amt > 0
+          ? ' [Paid from Cash]'
+          : ''
+      }!`
+    );
     setShowAddCustomForm(false);
     setTimeout(() => setCustomFixedSuccess(null), 3000);
   };
 
   const handleUpdateCustomBillAmount = (id: string, amount: number) => {
-    const updatedBills = (miscCosts.customBills || []).map(b => 
-      b.id === id ? { ...b, amount: isNaN(amount) ? 0 : Math.max(0, amount) } : b
-    );
+    const nextTotal = isNaN(amount) ? 0 : Math.max(0, amount);
+    const updatedBills = (miscCosts.customBills || []).map(b => {
+      if (b.id !== id) return b;
+      if (typeof b.paidAmount === 'number') {
+        const clampedPaid = Math.min(nextTotal, Math.max(0, b.paidAmount));
+        return { ...b, amount: nextTotal, paidAmount: clampedPaid, paidFromCash: clampedPaid > 0 };
+      }
+      return { ...b, amount: nextTotal };
+    });
+    const updated: MiscellaneousCosts = {
+      ...miscCosts,
+      customBills: updatedBills
+    };
+    setMiscCosts(updated);
+    syncMiscCostsToFirestore(updated);
+  };
+
+  const handleUpdateCustomBillPaidAmount = (id: string, paidVal: number) => {
+    const updatedBills = (miscCosts.customBills || []).map(b => {
+      if (b.id !== id) return b;
+      const total = Math.max(0, Number(b.amount) || 0);
+      const cleanPaid = Math.min(total, Math.max(0, isNaN(paidVal) ? 0 : paidVal));
+      return { ...b, paidAmount: cleanPaid, paidFromCash: cleanPaid > 0 };
+    });
     const updated: MiscellaneousCosts = {
       ...miscCosts,
       customBills: updatedBills
@@ -718,9 +798,11 @@ export default function ManagerDashboard({
   };
 
   const handleToggleCustomBillPaidFromCash = (id: string, paid: boolean) => {
-    const updatedBills = (miscCosts.customBills || []).map(b => 
-      b.id === id ? { ...b, paidFromCash: paid } : b
-    );
+    const updatedBills = (miscCosts.customBills || []).map(b => {
+      if (b.id !== id) return b;
+      const total = Math.max(0, Number(b.amount) || 0);
+      return { ...b, paidFromCash: paid, paidAmount: paid ? total : 0 };
+    });
     const updated: MiscellaneousCosts = {
       ...miscCosts,
       customBills: updatedBills
@@ -1184,22 +1266,9 @@ export default function ManagerDashboard({
   }, 0);
   const totalCashDeposited = report.totalDeposits;
 
-  // Fixed Bills Outflow (Bills marked as paid directly from mess cash in hand)
-  const standardFixedBillsPaidFromCash = (
-    (miscCosts.paidFromCash?.cookerBill ? (miscCosts.cookerBill || 0) : 0) +
-    (miscCosts.paidFromCash?.utilityBill ? (miscCosts.utilityBill || 0) : 0) +
-    (miscCosts.paidFromCash?.gasBill ? (miscCosts.gasBill || 0) : 0) +
-    (miscCosts.paidFromCash?.wifiBill ? (miscCosts.wifiBill || 0) : 0) +
-    (miscCosts.paidFromCash?.houseRent ? (miscCosts.houseRent || 0) : 0) +
-    (miscCosts.paidFromCash?.otherCosts ? (miscCosts.otherCosts || 0) : 0)
-  );
-
-  const customFixedBillsPaidFromCash = (miscCosts.customBills || []).reduce(
-    (sum, b) => sum + (b.paidFromCash ? (b.amount || 0) : 0),
-    0
-  );
-
-  const totalFixedBillsPaidFromCash = standardFixedBillsPaidFromCash + customFixedBillsPaidFromCash;
+  // Fixed Bills Outflow (exact cash amounts paid directly from mess cash in hand, including partial payments)
+  const totalFixedBillsPaidFromCash = getTotalFixedBillsPaidFromCash(miscCosts);
+  const totalFixedBillsDue = getTotalFixedBillsDue(miscCosts);
 
   // Standalone special feast costs paid from cash that are not already in bazaar costs
   const standaloneSpecialMealsPaidFromCash = monthSpecialMeals
@@ -1832,8 +1901,12 @@ export default function ManagerDashboard({
         <div className="bg-white border border-slate-200/90 p-4 rounded-xl shadow-xs flex flex-col justify-between">
           <span className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold">Fixed Bills</span>
           <p className="text-xl font-bold text-slate-900 mt-1.5 font-mono tabular-nums tracking-tight">৳ {report.totalFixedCost.toLocaleString('en-IN')}</p>
-          <span className="text-[11px] text-slate-500 mt-1">
-            {totalFixedBillsPaidFromCash > 0 ? `৳${totalFixedBillsPaidFromCash.toLocaleString('en-IN')} paid from cash` : 'Shared utilities'}
+          <span className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums">
+            {totalFixedBillsPaidFromCash > 0 && totalFixedBillsDue > 0
+              ? `৳${totalFixedBillsPaidFromCash.toLocaleString('en-IN')} paid · ৳${totalFixedBillsDue.toLocaleString('en-IN')} due`
+              : totalFixedBillsPaidFromCash > 0
+              ? `৳${totalFixedBillsPaidFromCash.toLocaleString('en-IN')} paid from cash`
+              : 'Shared utilities'}
           </span>
         </div>
 
@@ -3576,18 +3649,39 @@ export default function ManagerDashboard({
                     </div>
                   </div>
 
-                  {/* Given from Cash Checkbox for Custom Category */}
-                  <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-semibold text-slate-700 bg-white p-2.5 rounded-lg border border-slate-200">
-                    <input
-                      type="checkbox"
-                      checked={newFixedCategoryPaidFromCash}
-                      onChange={(e) => setNewFixedCategoryPaidFromCash(e.target.checked)}
-                      className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300 cursor-pointer"
-                    />
-                    <span>
-                      Given directly from Cash? (ক্যাশ থেকে দেওয়া হয়েছে - deducts from cash in hand)
-                    </span>
-                  </label>
+                  {/* Given from Cash Checkbox + Optional Partial Payment for Custom Category */}
+                  <div className="bg-white p-2.5 rounded-lg border border-slate-200 space-y-2">
+                    <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={newFixedCategoryPaidFromCash}
+                        onChange={(e) => {
+                          setNewFixedCategoryPaidFromCash(e.target.checked);
+                          if (!e.target.checked) setNewFixedCategoryPaidAmount('');
+                        }}
+                        className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300 cursor-pointer"
+                      />
+                      <span>
+                        Given from Cash? (ক্যাশ থেকে দেওয়া হয়েছে - deducts paid amount from cash in hand)
+                      </span>
+                    </label>
+                    {newFixedCategoryPaidFromCash && (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Cash Paid Now (৳) — leave blank for full amount
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          placeholder={newFixedCategoryAmount || 'Full amount'}
+                          value={newFixedCategoryPaidAmount}
+                          onChange={(e) => setNewFixedCategoryPaidAmount(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800 focus:bg-white focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
+                        />
+                      </div>
+                    )}
+                  </div>
 
                   {/* Category Suggestions */}
                   <div>
@@ -3643,25 +3737,36 @@ export default function ManagerDashboard({
                   <div className="flex items-center gap-2">
                     <DollarSign className="w-4 h-4 text-blue-600" />
                     <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                      Fixed Bills Paid From Cash (ক্যাশ থেকে দেওয়া বিল)
+                      Fixed Bills Paid From Cash (আংশিক / সম্পূর্ণ পরিশোধ)
                     </h4>
                   </div>
                   <p className="text-xs text-slate-600">
-                    Toggle <strong>"Given from Cash"</strong> on any bill below to mark it as disbursed from your physical mess cash. Marked bills are deducted automatically from your cash in hand.
+                    Enter the <strong>Total Bill</strong> (shared equally among boarders) and exact <strong>Paid from Cash</strong> amount (e.g. ৳5,000 paid out of ৳14,280 cooking bill). Only the paid amount is deducted from cash in hand.
                   </p>
                 </div>
 
                 <div className="flex items-center gap-3 shrink-0 bg-white border border-slate-200/80 p-2.5 rounded-xl shadow-2xs">
                   <div>
-                    <span className="text-[10px] text-slate-400 block font-semibold">Bills Paid from Cash:</span>
-                    <span className="font-extrabold text-emerald-700 font-mono text-xs sm:text-sm">
+                    <span className="text-[10px] text-slate-400 block font-semibold">Paid from Cash:</span>
+                    <span className="font-extrabold text-emerald-700 font-mono text-xs sm:text-sm tabular-nums">
                       ৳ {totalFixedBillsPaidFromCash.toLocaleString('en-IN')}
                     </span>
                   </div>
+                  {totalFixedBillsDue > 0 && (
+                    <>
+                      <div className="h-7 w-px bg-slate-200" />
+                      <div>
+                        <span className="text-[10px] text-amber-600 block font-semibold">Unpaid / Due:</span>
+                        <span className="font-extrabold text-amber-700 font-mono text-xs sm:text-sm tabular-nums">
+                          ৳ {totalFixedBillsDue.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    </>
+                  )}
                   <div className="h-7 w-px bg-slate-200" />
                   <div>
                     <span className="text-[10px] text-slate-400 block font-semibold">Actual Cash in Hand:</span>
-                    <span className={`font-extrabold font-mono text-xs sm:text-sm ${remainingCash >= 0 ? 'text-blue-700' : 'text-rose-700'}`}>
+                    <span className={`font-extrabold font-mono text-xs sm:text-sm tabular-nums ${remainingCash >= 0 ? 'text-blue-700' : 'text-rose-700'}`}>
                       ৳ {remainingCash.toLocaleString('en-IN')}
                     </span>
                   </div>
@@ -3670,260 +3775,154 @@ export default function ManagerDashboard({
             </div>
 
             {/* Standard 6 Categories Grid */}
-            <div className="mt-5 mb-6">
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Standard Mess Fixed Bills
-                </h4>
-                <span className="text-[11px] text-slate-500">
-                  {Object.values(miscCosts.paidFromCash || {}).filter(Boolean).length} of 6 paid from cash
-                </span>
-              </div>
+            {(() => {
+              const standardBillConfigs: { key: StandardFixedBillKey; label: string }[] = [
+                { key: 'cookerBill', label: 'Cooker / Maid Salary' },
+                { key: 'utilityBill', label: 'Utility Bill (Electricity, Water)' },
+                { key: 'gasBill', label: 'Gas Cylinder Bill' },
+                { key: 'wifiBill', label: 'WiFi Internet Bill' },
+                { key: 'houseRent', label: 'House / Room Rent' },
+                { key: 'otherCosts', label: 'Other / Miscellaneous' },
+              ];
+              const settledOrPartialCount = standardBillConfigs.filter(
+                cfg => getStandardFixedBillPaidAmount(miscCosts, cfg.key) > 0
+              ).length;
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                
-                {/* 1. Cooker Bill */}
-                <div className={`p-3.5 rounded-xl border transition-all ${
-                  miscCosts.paidFromCash?.cookerBill
-                    ? 'bg-emerald-50/40 border-emerald-300 shadow-2xs' 
-                    : 'bg-white border-slate-200'
-                }`}>
-                  <div className="flex items-center justify-between mb-1.5 gap-2">
-                    <label className="text-xs font-bold text-slate-800">Cooker / Maid Salary</label>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleStandardFixedPaidFromCash('cookerBill', !miscCosts.paidFromCash?.cookerBill)}
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
-                        miscCosts.paidFromCash?.cookerBill
-                          ? 'bg-emerald-600 text-white shadow-2xs'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                      title={miscCosts.paidFromCash?.cookerBill ? "Click to mark as unpaid from cash" : "Click to mark as paid from cash"}
-                    >
-                      <DollarSign className="w-2.5 h-2.5" />
-                      <span>{miscCosts.paidFromCash?.cookerBill ? 'Paid from Cash ✓' : 'Given from Cash?'}</span>
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <span className="absolute left-2.5 top-2 text-xs font-bold text-slate-400">৳</span>
-                    <input
-                      type="number"
-                      min="0"
-                      value={miscCosts.cookerBill === 0 ? '' : miscCosts.cookerBill}
-                      onChange={(e) => handleUpdateStandardFixedCost('cookerBill', parseFloat(e.target.value) || 0)}
-                      placeholder="0"
-                      className="w-full bg-white border border-slate-200 rounded-lg pl-6 pr-2.5 py-1.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
-                    />
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between text-[10px]">
-                    <span className={miscCosts.paidFromCash?.cookerBill ? "text-emerald-700 font-semibold" : "text-slate-400"}>
-                      {miscCosts.paidFromCash?.cookerBill ? 'Deducted from cash in hand' : 'Not deducted from cash'}
+              return (
+                <div className="mt-5 mb-6">
+                  <div className="flex items-center justify-between mb-3">
+                    <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                      Standard Mess Fixed Bills
+                    </h4>
+                    <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                      {settledOrPartialCount} of 6 have cash paid
                     </span>
                   </div>
-                </div>
 
-                {/* 2. Utility Bill */}
-                <div className={`p-3.5 rounded-xl border transition-all ${
-                  miscCosts.paidFromCash?.utilityBill
-                    ? 'bg-emerald-50/40 border-emerald-300 shadow-2xs' 
-                    : 'bg-white border-slate-200'
-                }`}>
-                  <div className="flex items-center justify-between mb-1.5 gap-2">
-                    <label className="text-xs font-bold text-slate-800">Utility Bill (Electricity, Water)</label>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleStandardFixedPaidFromCash('utilityBill', !miscCosts.paidFromCash?.utilityBill)}
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
-                        miscCosts.paidFromCash?.utilityBill
-                          ? 'bg-emerald-600 text-white shadow-2xs'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                      title={miscCosts.paidFromCash?.utilityBill ? "Click to mark as unpaid from cash" : "Click to mark as paid from cash"}
-                    >
-                      <DollarSign className="w-2.5 h-2.5" />
-                      <span>{miscCosts.paidFromCash?.utilityBill ? 'Paid from Cash ✓' : 'Given from Cash?'}</span>
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <span className="absolute left-2.5 top-2 text-xs font-bold text-slate-400">৳</span>
-                    <input
-                      type="number"
-                      min="0"
-                      value={miscCosts.utilityBill === 0 ? '' : miscCosts.utilityBill}
-                      onChange={(e) => handleUpdateStandardFixedCost('utilityBill', parseFloat(e.target.value) || 0)}
-                      placeholder="0"
-                      className="w-full bg-white border border-slate-200 rounded-lg pl-6 pr-2.5 py-1.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
-                    />
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between text-[10px]">
-                    <span className={miscCosts.paidFromCash?.utilityBill ? "text-emerald-700 font-semibold" : "text-slate-400"}>
-                      {miscCosts.paidFromCash?.utilityBill ? 'Deducted from cash in hand' : 'Not deducted from cash'}
-                    </span>
-                  </div>
-                </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {standardBillConfigs.map(({ key, label }) => {
+                      const total = Math.max(0, Number(miscCosts[key]) || 0);
+                      const paid = getStandardFixedBillPaidAmount(miscCosts, key);
+                      const due = Math.max(0, total - paid);
+                      const isFullPaid = total > 0 && paid >= total;
+                      const isPartialPaid = total > 0 && paid > 0 && paid < total;
 
-                {/* 3. Gas Cylinder Bill */}
-                <div className={`p-3.5 rounded-xl border transition-all ${
-                  miscCosts.paidFromCash?.gasBill
-                    ? 'bg-emerald-50/40 border-emerald-300 shadow-2xs' 
-                    : 'bg-white border-slate-200'
-                }`}>
-                  <div className="flex items-center justify-between mb-1.5 gap-2">
-                    <label className="text-xs font-bold text-slate-800">Gas Cylinder Bill</label>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleStandardFixedPaidFromCash('gasBill', !miscCosts.paidFromCash?.gasBill)}
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
-                        miscCosts.paidFromCash?.gasBill
-                          ? 'bg-emerald-600 text-white shadow-2xs'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                      title={miscCosts.paidFromCash?.gasBill ? "Click to mark as unpaid from cash" : "Click to mark as paid from cash"}
-                    >
-                      <DollarSign className="w-2.5 h-2.5" />
-                      <span>{miscCosts.paidFromCash?.gasBill ? 'Paid from Cash ✓' : 'Given from Cash?'}</span>
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <span className="absolute left-2.5 top-2 text-xs font-bold text-slate-400">৳</span>
-                    <input
-                      type="number"
-                      min="0"
-                      value={miscCosts.gasBill === 0 ? '' : miscCosts.gasBill}
-                      onChange={(e) => handleUpdateStandardFixedCost('gasBill', parseFloat(e.target.value) || 0)}
-                      placeholder="0"
-                      className="w-full bg-white border border-slate-200 rounded-lg pl-6 pr-2.5 py-1.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
-                    />
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between text-[10px]">
-                    <span className={miscCosts.paidFromCash?.gasBill ? "text-emerald-700 font-semibold" : "text-slate-400"}>
-                      {miscCosts.paidFromCash?.gasBill ? 'Deducted from cash in hand' : 'Not deducted from cash'}
-                    </span>
-                  </div>
-                </div>
+                      return (
+                        <div
+                          key={key}
+                          className={`p-3.5 rounded-xl border transition-all ${
+                            isFullPaid
+                              ? 'bg-emerald-50/40 border-emerald-300 shadow-2xs'
+                              : isPartialPaid
+                              ? 'bg-amber-50/40 border-amber-300 shadow-2xs'
+                              : 'bg-white border-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-2 gap-2">
+                            <label className="text-xs font-bold text-slate-800 truncate" title={label}>
+                              {label}
+                            </label>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isPartialPaid && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleStandardFixedPaidFromCash(key, true)}
+                                  className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white cursor-pointer transition-colors"
+                                  title={`Pay remaining ৳${due.toLocaleString('en-IN')} from cash`}
+                                >
+                                  Pay Rest (৳{due.toLocaleString('en-IN')})
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleToggleStandardFixedPaidFromCash(key, !(isFullPaid || isPartialPaid))}
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
+                                  isFullPaid
+                                    ? 'bg-emerald-600 text-white shadow-2xs'
+                                    : isPartialPaid
+                                    ? 'bg-white border border-amber-300 text-amber-800 hover:bg-rose-50 hover:text-rose-700'
+                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                }`}
+                                title={
+                                  isFullPaid
+                                    ? 'Click to clear cash payment'
+                                    : isPartialPaid
+                                    ? 'Click to clear cash payment'
+                                    : 'Click to mark full bill as paid from cash'
+                                }
+                              >
+                                <DollarSign className="w-2.5 h-2.5" />
+                                <span>
+                                  {isFullPaid
+                                    ? 'Paid Full ✓'
+                                    : isPartialPaid
+                                    ? 'Clear'
+                                    : 'Pay Full'}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
 
-                {/* 4. WiFi Internet Bill */}
-                <div className={`p-3.5 rounded-xl border transition-all ${
-                  miscCosts.paidFromCash?.wifiBill
-                    ? 'bg-emerald-50/40 border-emerald-300 shadow-2xs' 
-                    : 'bg-white border-slate-200'
-                }`}>
-                  <div className="flex items-center justify-between mb-1.5 gap-2">
-                    <label className="text-xs font-bold text-slate-800">WiFi Internet Bill</label>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleStandardFixedPaidFromCash('wifiBill', !miscCosts.paidFromCash?.wifiBill)}
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
-                        miscCosts.paidFromCash?.wifiBill
-                          ? 'bg-emerald-600 text-white shadow-2xs'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                      title={miscCosts.paidFromCash?.wifiBill ? "Click to mark as unpaid from cash" : "Click to mark as paid from cash"}
-                    >
-                      <DollarSign className="w-2.5 h-2.5" />
-                      <span>{miscCosts.paidFromCash?.wifiBill ? 'Paid from Cash ✓' : 'Given from Cash?'}</span>
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <span className="absolute left-2.5 top-2 text-xs font-bold text-slate-400">৳</span>
-                    <input
-                      type="number"
-                      min="0"
-                      value={miscCosts.wifiBill === 0 ? '' : miscCosts.wifiBill}
-                      onChange={(e) => handleUpdateStandardFixedCost('wifiBill', parseFloat(e.target.value) || 0)}
-                      placeholder="0"
-                      className="w-full bg-white border border-slate-200 rounded-lg pl-6 pr-2.5 py-1.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
-                    />
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between text-[10px]">
-                    <span className={miscCosts.paidFromCash?.wifiBill ? "text-emerald-700 font-semibold" : "text-slate-400"}>
-                      {miscCosts.paidFromCash?.wifiBill ? 'Deducted from cash in hand' : 'Not deducted from cash'}
-                    </span>
-                  </div>
-                </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <span className="block text-[10px] font-semibold text-slate-500 mb-1">
+                                Total Bill (৳)
+                              </span>
+                              <div className="relative">
+                                <span className="absolute left-2.5 top-2 text-xs font-bold text-slate-400">৳</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={total === 0 ? '' : total}
+                                  onChange={(e) => handleUpdateStandardFixedCost(key, parseFloat(e.target.value) || 0)}
+                                  placeholder="0"
+                                  className="w-full bg-white border border-slate-200 rounded-lg pl-6 pr-2 py-1.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden font-mono tabular-nums"
+                                />
+                              </div>
+                            </div>
 
-                {/* 5. House Rent */}
-                <div className={`p-3.5 rounded-xl border transition-all ${
-                  miscCosts.paidFromCash?.houseRent
-                    ? 'bg-emerald-50/40 border-emerald-300 shadow-2xs' 
-                    : 'bg-white border-slate-200'
-                }`}>
-                  <div className="flex items-center justify-between mb-1.5 gap-2">
-                    <label className="text-xs font-bold text-slate-800">House / Room Rent</label>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleStandardFixedPaidFromCash('houseRent', !miscCosts.paidFromCash?.houseRent)}
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
-                        miscCosts.paidFromCash?.houseRent
-                          ? 'bg-emerald-600 text-white shadow-2xs'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                      title={miscCosts.paidFromCash?.houseRent ? "Click to mark as unpaid from cash" : "Click to mark as paid from cash"}
-                    >
-                      <DollarSign className="w-2.5 h-2.5" />
-                      <span>{miscCosts.paidFromCash?.houseRent ? 'Paid from Cash ✓' : 'Given from Cash?'}</span>
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <span className="absolute left-2.5 top-2 text-xs font-bold text-slate-400">৳</span>
-                    <input
-                      type="number"
-                      min="0"
-                      value={miscCosts.houseRent === 0 ? '' : miscCosts.houseRent}
-                      onChange={(e) => handleUpdateStandardFixedCost('houseRent', parseFloat(e.target.value) || 0)}
-                      placeholder="0"
-                      className="w-full bg-white border border-slate-200 rounded-lg pl-6 pr-2.5 py-1.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
-                    />
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between text-[10px]">
-                    <span className={miscCosts.paidFromCash?.houseRent ? "text-emerald-700 font-semibold" : "text-slate-400"}>
-                      {miscCosts.paidFromCash?.houseRent ? 'Deducted from cash in hand' : 'Not deducted from cash'}
-                    </span>
+                            <div>
+                              <span className="block text-[10px] font-semibold text-slate-500 mb-1">
+                                Paid from Cash (৳)
+                              </span>
+                              <div className="relative">
+                                <span className="absolute left-2.5 top-2 text-xs font-bold text-slate-400">৳</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max={total > 0 ? total : undefined}
+                                  value={paid === 0 ? '' : paid}
+                                  disabled={total <= 0}
+                                  onChange={(e) => handleUpdateStandardFixedPaidAmount(key, parseFloat(e.target.value) || 0)}
+                                  placeholder="0"
+                                  className="w-full bg-white disabled:bg-slate-50 disabled:text-slate-400 border border-slate-200 rounded-lg pl-6 pr-2 py-1.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden font-mono tabular-nums"
+                                />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-2 flex items-center justify-between text-[10px] font-mono tabular-nums">
+                            {isFullPaid ? (
+                              <span className="text-emerald-700 font-semibold font-sans">
+                                Full ৳{paid.toLocaleString('en-IN')} deducted from cash in hand
+                              </span>
+                            ) : isPartialPaid ? (
+                              <span className="text-amber-800 font-bold">
+                                Paid ৳{paid.toLocaleString('en-IN')} · Due ৳{due.toLocaleString('en-IN')}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 font-sans">
+                                {total > 0 ? `৳${total.toLocaleString('en-IN')} unpaid (not deducted from cash)` : 'No bill amount entered'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-
-                {/* 6. Other Miscellaneous */}
-                <div className={`p-3.5 rounded-xl border transition-all ${
-                  miscCosts.paidFromCash?.otherCosts
-                    ? 'bg-emerald-50/40 border-emerald-300 shadow-2xs' 
-                    : 'bg-white border-slate-200'
-                }`}>
-                  <div className="flex items-center justify-between mb-1.5 gap-2">
-                    <label className="text-xs font-bold text-slate-800">Other / Miscellaneous</label>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleStandardFixedPaidFromCash('otherCosts', !miscCosts.paidFromCash?.otherCosts)}
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
-                        miscCosts.paidFromCash?.otherCosts
-                          ? 'bg-emerald-600 text-white shadow-2xs'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                      title={miscCosts.paidFromCash?.otherCosts ? "Click to mark as unpaid from cash" : "Click to mark as paid from cash"}
-                    >
-                      <DollarSign className="w-2.5 h-2.5" />
-                      <span>{miscCosts.paidFromCash?.otherCosts ? 'Paid from Cash ✓' : 'Given from Cash?'}</span>
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <span className="absolute left-2.5 top-2 text-xs font-bold text-slate-400">৳</span>
-                    <input
-                      type="number"
-                      min="0"
-                      value={miscCosts.otherCosts === 0 ? '' : miscCosts.otherCosts}
-                      onChange={(e) => handleUpdateStandardFixedCost('otherCosts', parseFloat(e.target.value) || 0)}
-                      placeholder="0"
-                      className="w-full bg-white border border-slate-200 rounded-lg pl-6 pr-2.5 py-1.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
-                    />
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between text-[10px]">
-                    <span className={miscCosts.paidFromCash?.otherCosts ? "text-emerald-700 font-semibold" : "text-slate-400"}>
-                      {miscCosts.paidFromCash?.otherCosts ? 'Deducted from cash in hand' : 'Not deducted from cash'}
-                    </span>
-                  </div>
-                </div>
-
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Custom Fixed Categories Section */}
             {miscCosts.customBills && miscCosts.customBills.length > 0 && (
@@ -3935,69 +3934,122 @@ export default function ManagerDashboard({
                       {miscCosts.customBills.length} {miscCosts.customBills.length === 1 ? 'category' : 'categories'}
                     </span>
                   </h4>
-                  <span className="text-[11px] text-slate-500">
-                    {miscCosts.customBills.filter(b => b.paidFromCash).length} of {miscCosts.customBills.length} paid from cash
+                  <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    {miscCosts.customBills.filter(b => getCustomFixedBillPaidAmount(b) > 0).length} of {miscCosts.customBills.length} have cash paid
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {miscCosts.customBills.map((bill) => (
-                    <div 
-                      key={bill.id} 
-                      className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 transition-colors ${
-                        bill.paidFromCash 
-                          ? 'bg-emerald-50/40 border-emerald-300 shadow-2xs' 
-                          : 'bg-white border-slate-200'
-                      }`}
-                    >
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between mb-1.5 gap-2">
-                          <label className="block text-xs font-bold text-slate-800 truncate" title={bill.name}>
-                            {bill.name}
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleCustomBillPaidFromCash(bill.id, !bill.paidFromCash)}
-                            className={`text-[9.5px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
-                              bill.paidFromCash
-                                ? 'bg-emerald-600 text-white shadow-2xs'
-                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                            }`}
-                            title={bill.paidFromCash ? "Click to mark as unpaid from cash" : "Click to mark as paid from cash"}
-                          >
-                            <DollarSign className="w-2.5 h-2.5" />
-                            <span>{bill.paidFromCash ? 'Paid from Cash ✓' : 'Given from Cash?'}</span>
-                          </button>
-                        </div>
-                        <div className="relative">
-                          <span className="absolute left-2.5 top-2 text-xs font-bold text-slate-400">৳</span>
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            value={bill.amount === 0 ? '' : bill.amount}
-                            onChange={(e) => handleUpdateCustomBillAmount(bill.id, parseFloat(e.target.value) || 0)}
-                            className="w-full bg-white border border-slate-200 rounded-lg pl-6 pr-2.5 py-1.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
-                            placeholder="0"
-                          />
-                        </div>
-                        <div className="mt-1 text-[9.5px]">
-                          <span className={bill.paidFromCash ? "text-emerald-700 font-semibold" : "text-slate-400"}>
-                            {bill.paidFromCash ? 'Deducted from cash in hand' : 'Not deducted from cash'}
-                          </span>
-                        </div>
-                      </div>
+                  {miscCosts.customBills.map((bill) => {
+                    const total = Math.max(0, Number(bill.amount) || 0);
+                    const paid = getCustomFixedBillPaidAmount(bill);
+                    const due = Math.max(0, total - paid);
+                    const isFullPaid = total > 0 && paid >= total;
+                    const isPartialPaid = total > 0 && paid > 0 && paid < total;
 
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteCustomBill(bill.id)}
-                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer self-center"
-                        title={`Delete category: ${bill.name}`}
+                    return (
+                      <div 
+                        key={bill.id} 
+                        className={`p-3.5 rounded-xl border flex items-start justify-between gap-2.5 transition-colors ${
+                          isFullPaid
+                            ? 'bg-emerald-50/40 border-emerald-300 shadow-2xs'
+                            : isPartialPaid
+                            ? 'bg-amber-50/40 border-amber-300 shadow-2xs'
+                            : 'bg-white border-slate-200'
+                        }`}
                       >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between mb-2 gap-1.5">
+                            <label className="block text-xs font-bold text-slate-800 truncate" title={bill.name}>
+                              {bill.name}
+                            </label>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isPartialPaid && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleCustomBillPaidFromCash(bill.id, true)}
+                                  className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
+                                  title={`Pay remaining ৳${due.toLocaleString('en-IN')}`}
+                                >
+                                  Pay Rest
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleToggleCustomBillPaidFromCash(bill.id, !(isFullPaid || isPartialPaid))}
+                                className={`text-[9.5px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
+                                  isFullPaid
+                                    ? 'bg-emerald-600 text-white shadow-2xs'
+                                    : isPartialPaid
+                                    ? 'bg-white border border-amber-300 text-amber-800 hover:bg-rose-50 hover:text-rose-700'
+                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                }`}
+                              >
+                                <DollarSign className="w-2.5 h-2.5" />
+                                <span>{isFullPaid ? 'Paid Full ✓' : isPartialPaid ? 'Clear' : 'Pay Full'}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <span className="block text-[10px] font-semibold text-slate-500 mb-1">Total (৳)</span>
+                              <div className="relative">
+                                <span className="absolute left-2 top-2 text-xs font-bold text-slate-400">৳</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={total === 0 ? '' : total}
+                                  onChange={(e) => handleUpdateCustomBillAmount(bill.id, parseFloat(e.target.value) || 0)}
+                                  className="w-full bg-white border border-slate-200 rounded-lg pl-5 pr-2 py-1.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden font-mono tabular-nums"
+                                  placeholder="0"
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] font-semibold text-slate-500 mb-1">Paid Cash (৳)</span>
+                              <div className="relative">
+                                <span className="absolute left-2 top-2 text-xs font-bold text-slate-400">৳</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max={total > 0 ? total : undefined}
+                                  step="any"
+                                  value={paid === 0 ? '' : paid}
+                                  disabled={total <= 0}
+                                  onChange={(e) => handleUpdateCustomBillPaidAmount(bill.id, parseFloat(e.target.value) || 0)}
+                                  className="w-full bg-white disabled:bg-slate-50 disabled:text-slate-400 border border-slate-200 rounded-lg pl-5 pr-2 py-1.5 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden font-mono tabular-nums"
+                                  placeholder="0"
+                                />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-1.5 text-[10px] font-mono tabular-nums">
+                            {isFullPaid ? (
+                              <span className="text-emerald-700 font-semibold font-sans">Deducted from cash in hand</span>
+                            ) : isPartialPaid ? (
+                              <span className="text-amber-800 font-bold">
+                                Paid ৳{paid.toLocaleString('en-IN')} · Due ৳{due.toLocaleString('en-IN')}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 font-sans">Not deducted from cash</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCustomBill(bill.id)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0 mt-5"
+                          title={`Delete category: ${bill.name}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

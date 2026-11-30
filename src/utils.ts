@@ -1,4 +1,4 @@
-import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, BoarderSummary, SpecialMeal, MealBreakdown, BoarderExtraBill } from './types';
+import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, CustomFixedBill, StandardFixedBillKey, MessSettings, MonthReport, BoarderSummary, SpecialMeal, MealBreakdown, BoarderExtraBill } from './types';
 
 export interface BillingPeriod {
   month: string;
@@ -592,5 +592,70 @@ export function getMealSheetDisplayNote(
 
   const cleaned = next.replace(/\s{2,}/g, ' ').trim();
   return cleaned.length > 0 ? cleaned : undefined;
+}
+
+const STANDARD_FIXED_BILL_KEYS: StandardFixedBillKey[] = [
+  'cookerBill',
+  'utilityBill',
+  'gasBill',
+  'wifiBill',
+  'houseRent',
+  'otherCosts',
+];
+
+/**
+ * Returns the cash amount already paid for a standard fixed bill (supports partial payments and legacy boolean flag).
+ */
+export function getStandardFixedBillPaidAmount(
+  miscCosts: MiscellaneousCosts,
+  field: StandardFixedBillKey
+): number {
+  const total = Math.max(0, Number(miscCosts[field]) || 0);
+  const explicit = miscCosts.paidAmounts?.[field];
+  if (typeof explicit === 'number' && !isNaN(explicit)) {
+    return Math.min(total, Math.max(0, explicit));
+  }
+  return miscCosts.paidFromCash?.[field] ? total : 0;
+}
+
+/**
+ * Returns the cash amount already paid for a custom fixed bill (supports partial payments and legacy boolean flag).
+ */
+export function getCustomFixedBillPaidAmount(bill: CustomFixedBill): number {
+  const total = Math.max(0, Number(bill.amount) || 0);
+  if (typeof bill.paidAmount === 'number' && !isNaN(bill.paidAmount)) {
+    return Math.min(total, Math.max(0, bill.paidAmount));
+  }
+  return bill.paidFromCash ? total : 0;
+}
+
+/**
+ * Total fixed bills cash disbursed from mess cash in hand across standard and custom bills.
+ */
+export function getTotalFixedBillsPaidFromCash(miscCosts: MiscellaneousCosts): number {
+  const stdPaid = STANDARD_FIXED_BILL_KEYS.reduce(
+    (sum, key) => sum + getStandardFixedBillPaidAmount(miscCosts, key),
+    0
+  );
+  const customPaid = (miscCosts.customBills || []).reduce(
+    (sum, bill) => sum + getCustomFixedBillPaidAmount(bill),
+    0
+  );
+  return stdPaid + customPaid;
+}
+
+/**
+ * Total remaining unpaid due across all shared fixed bills.
+ */
+export function getTotalFixedBillsDue(miscCosts: MiscellaneousCosts): number {
+  const stdTotal = STANDARD_FIXED_BILL_KEYS.reduce(
+    (sum, key) => sum + Math.max(0, Number(miscCosts[key]) || 0),
+    0
+  );
+  const customTotal = (miscCosts.customBills || []).reduce(
+    (sum, bill) => sum + Math.max(0, Number(bill.amount) || 0),
+    0
+  );
+  return Math.max(0, (stdTotal + customTotal) - getTotalFixedBillsPaidFromCash(miscCosts));
 }
 

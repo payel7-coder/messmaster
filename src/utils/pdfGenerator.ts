@@ -10,6 +10,8 @@ import {
   isExtraBillInMonth,
   compareBoardersByRoom,
   getMealSheetDisplayNote,
+  getStandardFixedBillPaidAmount,
+  getCustomFixedBillPaidAmount,
 } from '../utils';
 import { NOTO_SANS_BENGALI_REGULAR, NOTO_SANS_BENGALI_BOLD } from './bengaliFontData';
 import { shapeBengaliText, shapeBengaliTableData } from './bengaliShaper';
@@ -331,18 +333,31 @@ export function generateMonthlyReportPdf(
     doc.text(shapeBengaliText('3. SHARED FIXED BILLS ITEMIZED BREAKDOWN'), 14, currentY);
     currentY += 2;
 
+    const formatFixedCashNote = (total: number, paid: number, suffix = '') => {
+      if (paid <= 0) return `Equally shared among active members${suffix}`;
+      if (paid < total) {
+        const due = Math.max(0, total - paid);
+        return `Equally shared [Paid ৳${paid.toLocaleString('en-IN')} · Due ৳${due.toLocaleString('en-IN')}]${suffix}`;
+      }
+      return `Equally shared [Paid from Cash]${suffix}`;
+    };
+
     const fixedItems: string[][] = [
-      ['House Rent', `৳ ${miscCosts.houseRent.toLocaleString('en-IN')}`, miscCosts.paidFromCash?.houseRent ? 'Equally shared [Paid from Cash]' : 'Equally shared among active members'],
-      ['Cooker / Maid Salary', `৳ ${miscCosts.cookerBill.toLocaleString('en-IN')}`, miscCosts.paidFromCash?.cookerBill ? 'Equally shared [Paid from Cash]' : 'Equally shared among active members'],
-      ['Gas Bill', `৳ ${miscCosts.gasBill.toLocaleString('en-IN')}`, miscCosts.paidFromCash?.gasBill ? 'Equally shared [Paid from Cash]' : 'Equally shared among active members'],
-      ['Electricity & Utility', `৳ ${miscCosts.utilityBill.toLocaleString('en-IN')}`, miscCosts.paidFromCash?.utilityBill ? 'Equally shared [Paid from Cash]' : 'Equally shared among active members'],
-      ['WiFi & Internet', `৳ ${miscCosts.wifiBill.toLocaleString('en-IN')}`, miscCosts.paidFromCash?.wifiBill ? 'Equally shared [Paid from Cash]' : 'Equally shared among active members'],
-      ['Other / Cleaning / Misc', `৳ ${miscCosts.otherCosts.toLocaleString('en-IN')}`, miscCosts.paidFromCash?.otherCosts ? 'Equally shared [Paid from Cash]' : 'Equally shared among active members'],
+      ['House Rent', `৳ ${miscCosts.houseRent.toLocaleString('en-IN')}`, formatFixedCashNote(miscCosts.houseRent, getStandardFixedBillPaidAmount(miscCosts, 'houseRent'))],
+      ['Cooker / Maid Salary', `৳ ${miscCosts.cookerBill.toLocaleString('en-IN')}`, formatFixedCashNote(miscCosts.cookerBill, getStandardFixedBillPaidAmount(miscCosts, 'cookerBill'))],
+      ['Gas Bill', `৳ ${miscCosts.gasBill.toLocaleString('en-IN')}`, formatFixedCashNote(miscCosts.gasBill, getStandardFixedBillPaidAmount(miscCosts, 'gasBill'))],
+      ['Electricity & Utility', `৳ ${miscCosts.utilityBill.toLocaleString('en-IN')}`, formatFixedCashNote(miscCosts.utilityBill, getStandardFixedBillPaidAmount(miscCosts, 'utilityBill'))],
+      ['WiFi & Internet', `৳ ${miscCosts.wifiBill.toLocaleString('en-IN')}`, formatFixedCashNote(miscCosts.wifiBill, getStandardFixedBillPaidAmount(miscCosts, 'wifiBill'))],
+      ['Other / Cleaning / Misc', `৳ ${miscCosts.otherCosts.toLocaleString('en-IN')}`, formatFixedCashNote(miscCosts.otherCosts, getStandardFixedBillPaidAmount(miscCosts, 'otherCosts'))],
     ];
 
     if (miscCosts.customBills && miscCosts.customBills.length > 0) {
       miscCosts.customBills.forEach(cb => {
-        fixedItems.push([cb.name, `৳ ${Number(cb.amount).toLocaleString('en-IN')}`, cb.paidFromCash ? 'Equally shared [Paid from Cash]' : 'Equally shared among active members (Custom Category)']);
+        fixedItems.push([
+          cb.name,
+          `৳ ${Number(cb.amount).toLocaleString('en-IN')}`,
+          formatFixedCashNote(Number(cb.amount) || 0, getCustomFixedBillPaidAmount(cb), ' (Custom)'),
+        ]);
       });
     }
 

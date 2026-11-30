@@ -67,6 +67,7 @@ export interface CustomFixedBill {
   name: string; // Category name (e.g., "Dustbin / Waste", "Newspaper", "Security Guard", "Water Jar")
   amount: number; // in Taka
   paidFromCash?: boolean; // Whether this bill was given/paid directly from mess cash
+  paidAmount?: number; // Exact Taka amount paid from cash (supports partial payments)
   paidDate?: string; // Optional payment date
   paidNote?: string; // Optional note
 }
@@ -90,6 +91,7 @@ export interface MiscellaneousCosts {
     otherCosts?: boolean;
     [key: string]: boolean | undefined;
   };
+  paidAmounts?: Partial<Record<StandardFixedBillKey, number>>; // Partial/exact Taka paid from cash per standard bill
 }
 
 export interface BreakfastFineRecord {

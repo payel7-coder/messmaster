@@ -36,6 +36,7 @@ import {
   getDatesInMonth,
   formatBillingDayHeader,
   isSameMonth,
+  getTotalFixedBillsPaidFromCash,
 } from '../utils';
 
 interface ManagerAnalyticsDashboardProps {
@@ -143,18 +144,7 @@ export default function ManagerAnalyticsDashboard({
   }, [currentMonthBazaars]);
 
   const totalFixedBillsPaidFromCash = useMemo(() => {
-    let sum = 0;
-    const p = miscCosts.paidFromCash || {};
-    if (p.houseRent) sum += (miscCosts.houseRent || 0);
-    if (p.cookerBill) sum += (miscCosts.cookerBill || 0);
-    if (p.utilityBill) sum += (miscCosts.utilityBill || 0);
-    if (p.gasBill) sum += (miscCosts.gasBill || 0);
-    if (p.wifiBill) sum += (miscCosts.wifiBill || 0);
-    if (p.otherCosts) sum += (miscCosts.otherCosts || 0);
-    (miscCosts.customBills || []).forEach(cb => {
-      if (cb.paidFromCash) sum += (cb.amount || 0);
-    });
-    return sum;
+    return getTotalFixedBillsPaidFromCash(miscCosts);
   }, [miscCosts]);
 
   const totalSpecialMealsPaidFromCash = useMemo(() => {

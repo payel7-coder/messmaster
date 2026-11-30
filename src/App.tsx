@@ -718,6 +718,8 @@ export default function App() {
         wifiBill: 0,
         houseRent: 0,
         otherCosts: 0,
+        paidFromCash: {},
+        paidAmounts: {},
         customBills: []
       });
       setCloudToast({

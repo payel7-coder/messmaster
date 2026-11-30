@@ -176,10 +176,16 @@ export default function MonthCloseHandoverModal({
           });
       }
 
-      // Reset cash paid checklist for the fresh new month
+      // Reset cash paid checklist and partial amounts for the fresh new month
       const updatedMiscCosts: MiscellaneousCosts = {
         ...miscCosts,
         paidFromCash: {},
+        paidAmounts: {},
+        customBills: (miscCosts.customBills || []).map(cb => ({
+          ...cb,
+          paidFromCash: false,
+          paidAmount: undefined,
+        })),
       };
 
       onConfirmHandover({
