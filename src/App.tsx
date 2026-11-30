@@ -1561,10 +1561,11 @@ export default function App() {
                           type="button"
                           disabled={activePeriod.extendedDays <= 0}
                           onClick={() => handleAdjustMonthExtension('sub')}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 cursor-pointer disabled:cursor-not-allowed"
-                          title="Reduce extended days by 1"
+                          id="btn-settings-reduce-month-minus"
+                          className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 disabled:opacity-40 text-xs font-bold text-rose-700 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                          title="Reduce or delete 1 extended day"
                         >
-                          -1d
+                          -1 Day
                         </button>
                         <button
                           type="button"

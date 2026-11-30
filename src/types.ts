@@ -207,6 +207,7 @@ export type QuickManagerAction =
   | 'special-feast'
   | 'extra-bills'
   | 'extend-month'
+  | 'reduce-month'
   | 'handover'
   | 'security-pin';
 

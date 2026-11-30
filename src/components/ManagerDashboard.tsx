@@ -41,6 +41,7 @@ import {
   SlidersHorizontal,
   AlertTriangle,
   CalendarPlus,
+  CalendarMinus,
   RotateCcw
 } from 'lucide-react';
 import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, CustomFixedBill, StandardFixedBillKey, SpecialMeal, MealBreakdown, QuickManagerAction } from '../types';
@@ -179,6 +180,9 @@ export default function ManagerDashboard({
       setShowExtraBillsModal(true);
     } else if (action === 'extend-month') {
       extendMonthRef.current('add');
+      setActiveTab('meals');
+    } else if (action === 'reduce-month') {
+      extendMonthRef.current('sub');
       setActiveTab('meals');
     } else if (action === 'security-pin') {
       setDashboardPinInput('');
@@ -1238,6 +1242,18 @@ export default function ManagerDashboard({
                 <CalendarPlus className="w-3 h-3" />
                 <span>+1 Day</span>
               </button>
+              {currentExtendedDays > 0 && (
+                <button
+                  type="button"
+                  id="btn-header-reduce-one-day"
+                  onClick={() => applyMonthExtensionChange('sub')}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2 py-0.5 rounded-md cursor-pointer transition-colors"
+                  title="Reduce / delete 1 extended day from this billing month"
+                >
+                  <CalendarMinus className="w-3 h-3" />
+                  <span>-1 Day</span>
+                </button>
+              )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
               Track daily bazaar, meal consumption, fixed bills, and generate certified monthly statements.
@@ -1443,9 +1459,10 @@ export default function ManagerDashboard({
                           applyMonthExtensionChange('sub');
                         }}
                         disabled={currentExtendedDays <= 0}
-                        className="px-2 py-1 text-[11px] font-bold bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-200 text-slate-700 rounded cursor-pointer"
+                        className="px-2 py-1 text-[11px] font-bold bg-white hover:bg-rose-50 disabled:opacity-40 border border-rose-200 text-rose-700 rounded cursor-pointer"
+                        title="Reduce or delete 1 extended day"
                       >
-                        -1d
+                        -1 Day
                       </button>
                       <button
                         type="button"
@@ -1651,9 +1668,10 @@ export default function ManagerDashboard({
                       applyMonthExtensionChange('sub');
                     }}
                     disabled={currentExtendedDays <= 0}
-                    className="px-2.5 py-1.5 text-xs font-bold bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-200 text-slate-700 rounded-lg cursor-pointer"
+                    className="px-2.5 py-1.5 text-xs font-bold bg-white hover:bg-rose-50 disabled:opacity-40 border border-rose-200 text-rose-700 rounded-lg cursor-pointer"
+                    title="Reduce or delete 1 extended day"
                   >
-                    -1d
+                    -1 Day
                   </button>
                   <button
                     type="button"
@@ -2153,6 +2171,18 @@ export default function ManagerDashboard({
                   <CalendarPlus className="w-3.5 h-3.5 text-blue-600" />
                   <span>+1 Day</span>
                 </button>
+                {currentExtendedDays > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => applyMonthExtensionChange('sub')}
+                    id="btn-meals-tab-reduce-day"
+                    className="flex items-center gap-1 text-[11px] font-bold text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2.5 py-1 rounded-lg cursor-pointer transition-colors shadow-2xs shrink-0"
+                    title="Reduce or delete 1 extended day"
+                  >
+                    <CalendarMinus className="w-3.5 h-3.5 text-rose-600" />
+                    <span>-1 Day</span>
+                  </button>
+                )}
                 <button
                   onClick={() => setShowBreakfastAuditModal(true)}
                   id="btn-meals-tab-breakfast-audit"
@@ -2180,10 +2210,11 @@ export default function ManagerDashboard({
             </div>
             
             <div className="overflow-y-auto flex-1 divide-y divide-gray-50 pr-1">
-              {datesInActiveMonth.map((dateStr) => {
+              {datesInActiveMonth.map((dateStr, idx) => {
                 const log = mealLogs.find(l => l.date === dateStr);
                 const activeIds = boarders.filter(b => b.isActive).map(b => b.id);
                 const isSpillover = !dateStr.startsWith(settings.currentMonth);
+                const isLastSpillover = isSpillover && idx === datesInActiveMonth.length - 1;
                 // Calculate total meals logged on this day
                 const dayTotal = log 
                   ? Object.entries(log.meals)
@@ -2192,42 +2223,54 @@ export default function ManagerDashboard({
                   : 0;
 
                 return (
-                  <button
-                    key={dateStr}
-                    id={`day-select-${dateStr}`}
-                    onClick={() => setSelectedMealDate(dateStr)}
-                    className={`w-full text-left p-2.5 rounded-lg flex items-center justify-between text-xs transition-colors ${
-                      selectedMealDate === dateStr
-                        ? 'bg-emerald-50 text-emerald-800 font-semibold'
-                        : isSpillover
-                        ? 'text-blue-900 bg-blue-50/40 hover:bg-blue-50'
-                        : 'text-gray-600 hover:bg-gray-50'
-                    }`}
-                  >
-                    <div className="flex flex-col min-w-0 pr-1">
-                      <span className="truncate flex items-center gap-1.5">
-                        <span>{formatReadableDate(dateStr)}</span>
-                        {isSpillover && (
-                          <span className="text-[9px] font-bold uppercase tracking-wider bg-blue-100 text-blue-800 px-1.5 py-0.2 rounded font-mono">
-                            Ext ({formatBillingDayHeader(dateStr, settings.currentMonth)})
+                  <div key={dateStr} className="flex items-center gap-1">
+                    <button
+                      id={`day-select-${dateStr}`}
+                      onClick={() => setSelectedMealDate(dateStr)}
+                      className={`flex-1 min-w-0 text-left p-2.5 rounded-lg flex items-center justify-between text-xs transition-colors ${
+                        selectedMealDate === dateStr
+                          ? 'bg-emerald-50 text-emerald-800 font-semibold'
+                          : isSpillover
+                          ? 'text-blue-900 bg-blue-50/40 hover:bg-blue-50'
+                          : 'text-gray-600 hover:bg-gray-50'
+                      }`}
+                    >
+                      <div className="flex flex-col min-w-0 pr-1">
+                        <span className="truncate flex items-center gap-1.5">
+                          <span>{formatReadableDate(dateStr)}</span>
+                          {isSpillover && (
+                            <span className="text-[9px] font-bold uppercase tracking-wider bg-blue-100 text-blue-800 px-1.5 py-0.2 rounded font-mono">
+                              Ext ({formatBillingDayHeader(dateStr, settings.currentMonth)})
+                            </span>
+                          )}
+                        </span>
+                        {log?.note && (
+                          <span className="text-[10px] text-amber-600 font-medium truncate flex items-center gap-1 mt-0.5">
+                            <StickyNote className="w-2.5 h-2.5 shrink-0 text-amber-500" />
+                            <span className="truncate">{log.note}</span>
                           </span>
                         )}
+                      </div>
+                      <span className={`shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full font-mono tabular-nums ${
+                        dayTotal > 0 
+                          ? 'bg-emerald-100 text-emerald-800' 
+                          : 'bg-gray-100 text-gray-400 font-normal'
+                      }`}>
+                        {dayTotal} meals
                       </span>
-                      {log?.note && (
-                        <span className="text-[10px] text-amber-600 font-medium truncate flex items-center gap-1 mt-0.5">
-                          <StickyNote className="w-2.5 h-2.5 shrink-0 text-amber-500" />
-                          <span className="truncate">{log.note}</span>
-                        </span>
-                      )}
-                    </div>
-                    <span className={`shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full font-mono tabular-nums ${
-                      dayTotal > 0 
-                        ? 'bg-emerald-100 text-emerald-800' 
-                        : 'bg-gray-100 text-gray-400 font-normal'
-                    }`}>
-                      {dayTotal} meals
-                    </span>
-                  </button>
+                    </button>
+                    {isLastSpillover && (
+                      <button
+                        type="button"
+                        onClick={() => applyMonthExtensionChange('sub')}
+                        className="shrink-0 p-2 rounded-lg text-rose-600 bg-rose-50/80 hover:bg-rose-100 border border-rose-200 cursor-pointer transition-colors"
+                        title="Delete this extended day (-1 Day)"
+                        aria-label="Delete extended day"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>

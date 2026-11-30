@@ -26,6 +26,7 @@ import {
   Database,
   AlertTriangle,
   CalendarPlus,
+  CalendarMinus,
 } from 'lucide-react';
 import { Boarder, QuickManagerAction } from '../types';
 
@@ -724,6 +725,18 @@ export default function RoleSelector({
                           <span className="font-mono text-[10px] font-bold text-blue-700">+{extendedDays}d</span>
                         )}
                       </button>
+                      {extendedDays > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleMobileQuickAction('reduce-month')}
+                          className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50/60 hover:bg-rose-50 text-xs font-semibold text-rose-800 cursor-pointer text-left"
+                        >
+                          <span className="flex items-center gap-2">
+                            <CalendarMinus className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            <span>Reduce -1 Day</span>
+                          </span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleMobileQuickAction('handover')}
