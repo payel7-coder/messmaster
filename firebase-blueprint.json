@@ -25,7 +25,10 @@
         "amount": { "type": "number" },
         "date": { "type": "string" },
         "note": { "type": "string" },
-        "createdAt": { "type": "string" }
+        "createdAt": { "type": "string" },
+        "settlementType": { "type": "string", "enum": ["due_payment", "surplus_refund"] },
+        "settlementMonth": { "type": "string" },
+        "settlementMethod": { "type": "string" }
       },
       "required": ["id", "boarderId", "amount", "date"]
     },

@@ -295,30 +295,51 @@ export default function BoarderDashboard({
         </div>
 
         {/* Current Balance Card */}
-        <div className={`p-5 rounded-xl border ${
-          summary.balance >= 0 
-            ? 'bg-emerald-50/40 border-emerald-200' 
-            : 'bg-rose-50/40 border-rose-200'
-        }`}>
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-xs text-slate-600 font-semibold uppercase tracking-wider">Net Statement</p>
-            {summary.balance >= 0 ? (
-              <ArrowUpRight className="w-4 h-4 text-emerald-700" />
-            ) : (
-              <ArrowDownRight className="w-4 h-4 text-rose-700" />
-            )}
-          </div>
-          <h3 className={`text-2xl font-bold font-mono tabular-nums ${
-            summary.balance >= 0 ? 'text-emerald-700' : 'text-rose-700'
-          }`}>
-            {summary.balance >= 0 ? '+' : '-'}৳ {Math.abs(summary.balance).toLocaleString('en-IN')}
-          </h3>
-          <p className={`text-xs font-semibold mt-1.5 ${
-            summary.balance >= 0 ? 'text-emerald-700' : 'text-rose-700'
-          }`}>
-            {summary.balance >= 0 ? 'Surplus (Refundable)' : 'Due (Payable Now)'}
-          </p>
-        </div>
+        {(() => {
+          const isSettled =
+            Math.abs(summary.balance) < 0.01 &&
+            (summary.settlementStatus === 'due_settled' ||
+              summary.settlementStatus === 'surplus_settled' ||
+              summary.settlementStatus === 'settled');
+          return (
+            <div className={`p-5 rounded-xl border ${
+              isSettled || summary.balance >= 0
+                ? 'bg-emerald-50/40 border-emerald-200'
+                : 'bg-rose-50/40 border-rose-200'
+            }`}>
+              <div className="flex items-center justify-between mb-3">
+                <p className="text-xs text-slate-600 font-semibold uppercase tracking-wider">Net Statement</p>
+                {isSettled ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                ) : summary.balance >= 0 ? (
+                  <ArrowUpRight className="w-4 h-4 text-emerald-700" />
+                ) : (
+                  <ArrowDownRight className="w-4 h-4 text-rose-700" />
+                )}
+              </div>
+              <h3 className={`text-2xl font-bold font-mono tabular-nums ${
+                isSettled || summary.balance >= 0 ? 'text-emerald-700' : 'text-rose-700'
+              }`}>
+                {isSettled
+                  ? '৳ 0.00'
+                  : `${summary.balance >= 0 ? '+' : '-'}৳ ${Math.abs(summary.balance).toLocaleString('en-IN')}`}
+              </h3>
+              <p className={`text-xs font-semibold mt-1.5 ${
+                isSettled || summary.balance >= 0 ? 'text-emerald-700' : 'text-rose-700'
+              }`}>
+                {isSettled
+                  ? summary.settlementStatus === 'due_settled'
+                    ? `Due Paid (৳${(summary.duePaidAmount || 0).toLocaleString('en-IN')})`
+                    : summary.settlementStatus === 'surplus_settled'
+                      ? `Surplus Paid (৳${(summary.surplusRefundedAmount || 0).toLocaleString('en-IN')})`
+                      : 'Settled'
+                  : summary.balance >= 0
+                    ? 'Surplus (Refundable)'
+                    : 'Due (Payable Now)'}
+              </p>
+            </div>
+          );
+        })()}
 
       </div>
 
@@ -931,17 +952,35 @@ export default function BoarderDashboard({
               </div>
             ) : (
               <div className="overflow-y-auto max-h-[350px] space-y-2.5 pr-1">
-                {myDeposits.map((dep) => (
-                  <div key={dep.id} className="flex items-center justify-between p-3 rounded-lg border border-slate-100 hover:bg-slate-50 transition-colors">
-                    <div>
-                      <span className="text-xs font-bold text-slate-800">৳ {dep.amount}</span>
-                      <p className="text-[10px] text-slate-400 mt-0.5">{dep.note || 'Regular Deposit'}</p>
+                {myDeposits.map((dep) => {
+                  const isDuePay = dep.settlementType === 'due_payment';
+                  const isSurplusPay = dep.settlementType === 'surplus_refund';
+                  return (
+                    <div key={dep.id} className="flex items-center justify-between p-3 rounded-lg border border-slate-100 hover:bg-slate-50 transition-colors">
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <span className={`text-xs font-bold font-mono ${isSurplusPay ? 'text-amber-700' : isDuePay ? 'text-emerald-700' : 'text-slate-800'}`}>
+                            {dep.amount < 0 ? '-' : isDuePay ? '+' : ''}৳ {Math.abs(dep.amount)}
+                          </span>
+                          {isDuePay && (
+                            <span className="text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.2 rounded font-semibold">
+                              Due Paid
+                            </span>
+                          )}
+                          {isSurplusPay && (
+                            <span className="text-[9px] bg-teal-50 text-teal-700 border border-teal-200 px-1.5 py-0.2 rounded font-semibold">
+                              Surplus Paid
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-slate-400 mt-0.5">{dep.note || 'Regular Deposit'}</p>
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                        {formatReadableDate(dep.date)}
+                      </span>
                     </div>
-                    <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
-                      {formatReadableDate(dep.date)}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1061,7 +1100,18 @@ export default function BoarderDashboard({
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-300' 
                       : 'bg-rose-50 text-rose-800 border-rose-300'
                   }`}>
-                    {summary.balance >= 0 ? 'REFUNDABLE' : 'DUE TO PAY'}
+                    {Math.abs(summary.balance) < 0.01 &&
+                    (summary.settlementStatus === 'due_settled' ||
+                      summary.settlementStatus === 'surplus_settled' ||
+                      summary.settlementStatus === 'settled')
+                      ? summary.settlementStatus === 'due_settled'
+                        ? 'SETTLED · DUE PAID'
+                        : summary.settlementStatus === 'surplus_settled'
+                          ? 'SETTLED · SURPLUS PAID'
+                          : 'SETTLED'
+                      : summary.balance >= 0
+                        ? 'REFUNDABLE'
+                        : 'DUE TO PAY'}
                   </span>
                 </div>
 
@@ -1142,25 +1192,44 @@ export default function BoarderDashboard({
                 </div>
 
                 {/* Net Closing Statement */}
-                <div className={`mt-2 p-3 rounded-lg border-2 flex justify-between items-center text-xs ${
-                  summary.balance >= 0 
-                    ? 'bg-emerald-50 text-emerald-950 border-emerald-400' 
-                    : 'bg-rose-50 text-rose-950 border-rose-400'
-                }`}>
-                  <div>
-                    <div className="font-bold text-sm">
-                      {summary.balance >= 0 ? 'Closing Refundable Amount:' : 'Net Outstanding Due:'}
+                {(() => {
+                  const isSettled =
+                    Math.abs(summary.balance) < 0.01 &&
+                    (summary.settlementStatus === 'due_settled' ||
+                      summary.settlementStatus === 'surplus_settled' ||
+                      summary.settlementStatus === 'settled');
+                  return (
+                    <div className={`mt-2 p-3 rounded-lg border-2 flex justify-between items-center text-xs ${
+                      isSettled || summary.balance >= 0
+                        ? 'bg-emerald-50 text-emerald-950 border-emerald-400'
+                        : 'bg-rose-50 text-rose-950 border-rose-400'
+                    }`}>
+                      <div>
+                        <div className="font-bold text-sm">
+                          {isSettled
+                            ? summary.settlementStatus === 'due_settled'
+                              ? `Settled — Due Paid (৳${(summary.duePaidAmount || 0).toFixed(2)})`
+                              : summary.settlementStatus === 'surplus_settled'
+                                ? `Settled — Surplus Refunded (৳${(summary.surplusRefundedAmount || 0).toFixed(2)})`
+                                : 'Account Settled'
+                            : summary.balance >= 0
+                              ? 'Closing Refundable Amount:'
+                              : 'Net Outstanding Due:'}
+                        </div>
+                        <div className="text-[10px] opacity-80">
+                          {isSettled
+                            ? 'Month-end balance has been marked as paid and settled.'
+                            : summary.balance >= 0
+                              ? 'This surplus credit can be refunded or adjusted in next month.'
+                              : 'Please clear your dues by the 5th of next month via bKash or Cash.'}
+                        </div>
+                      </div>
+                      <div className="text-xl font-black font-mono">
+                        ৳ {Math.abs(summary.balance).toFixed(2)}
+                      </div>
                     </div>
-                    <div className="text-[10px] opacity-80">
-                      {summary.balance >= 0 
-                        ? 'This surplus credit can be refunded or adjusted in next month.' 
-                        : 'Please clear your dues by the 5th of next month via bKash or Cash.'}
-                    </div>
-                  </div>
-                  <div className="text-xl font-black font-mono">
-                    ৳ {Math.abs(summary.balance).toFixed(2)}
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* Signature Blocks */}
                 <div className="pt-8 mt-6 border-t border-slate-300 flex justify-between items-end text-xs">

@@ -202,23 +202,37 @@ export function calculateReport(
 
   const fixedCostShare = activeBoarders.length > 0 ? Number((totalFixedCost / activeBoarders.length).toFixed(2)) : 0;
 
-  // 5. Filter and Sum Deposits
+  // 5. Filter and Sum Deposits (including Due Payments & Surplus Refunds)
   const filteredDeposits = deposits.filter(d => isSameMonth(d.date, activeMonth, settings));
   const boarderDeposits: Record<string, number> = {};
-  
+  const boarderRegularDeposits: Record<string, number> = {};
+  const boarderDuePaid: Record<string, number> = {};
+  const boarderSurplusRefunded: Record<string, number> = {};
+
   boarders.forEach(b => {
     boarderDeposits[b.id] = 0;
+    boarderRegularDeposits[b.id] = 0;
+    boarderDuePaid[b.id] = 0;
+    boarderSurplusRefunded[b.id] = 0;
   });
 
   filteredDeposits.forEach(d => {
     if (boarderDeposits[d.boarderId] !== undefined) {
-      boarderDeposits[d.boarderId] += d.amount;
+      const amt = Number(d.amount) || 0;
+      boarderDeposits[d.boarderId] += amt;
+      if (d.settlementType === 'due_payment') {
+        boarderDuePaid[d.boarderId] += Math.abs(amt);
+      } else if (d.settlementType === 'surplus_refund') {
+        boarderSurplusRefunded[d.boarderId] += Math.abs(amt);
+      } else {
+        boarderRegularDeposits[d.boarderId] += amt;
+      }
     }
   });
 
-  const totalDeposits = filteredDeposits.reduce((sum, item) => sum + item.amount, 0);
+  const totalDeposits = Number(filteredDeposits.reduce((sum, item) => sum + (Number(item.amount) || 0), 0).toFixed(2));
 
-  // 6. Build Individual Summaries with Special Meal Distribution
+  // 6. Build Individual Summaries with Special Meal Distribution & Settlement Status
   const boardersReport: BoarderSummary[] = boarders.map(b => {
     const isBoarderActive = b.isActive;
     const meals = boarderMealCounts[b.id] || 0;
@@ -250,8 +264,25 @@ export function calculateReport(
     );
 
     const totalCost = Number((mealCost + share + specialMealCost + extraBillCost).toFixed(2));
-    const totalDep = boarderDeposits[b.id] || 0;
-    const balance = Number((totalDep - totalCost).toFixed(2));
+    const totalDep = Number((boarderDeposits[b.id] || 0).toFixed(2));
+    const regularDeposit = Number((boarderRegularDeposits[b.id] || 0).toFixed(2));
+    const duePaidAmount = Number((boarderDuePaid[b.id] || 0).toFixed(2));
+    const surplusRefundedAmount = Number((boarderSurplusRefunded[b.id] || 0).toFixed(2));
+    const rawBalance = Number((totalDep - totalCost).toFixed(2));
+    const balance = Math.abs(rawBalance) < 0.01 ? 0 : rawBalance;
+
+    let settlementStatus: BoarderSummary['settlementStatus'] = 'none';
+    if (balance === 0 && duePaidAmount > 0 && surplusRefundedAmount === 0) {
+      settlementStatus = 'due_settled';
+    } else if (balance === 0 && surplusRefundedAmount > 0 && duePaidAmount === 0) {
+      settlementStatus = 'surplus_settled';
+    } else if (balance === 0 && (duePaidAmount > 0 || surplusRefundedAmount > 0)) {
+      settlementStatus = 'settled';
+    } else if (balance < 0 && duePaidAmount > 0) {
+      settlementStatus = 'partial_due';
+    } else if (balance > 0 && surplusRefundedAmount > 0) {
+      settlementStatus = 'partial_surplus';
+    }
 
     return {
       boarderId: b.id,
@@ -265,6 +296,10 @@ export function calculateReport(
       totalCost,
       totalDeposit: totalDep,
       balance,
+      regularDeposit,
+      duePaidAmount,
+      surplusRefundedAmount,
+      settlementStatus,
     };
   });
 
@@ -657,5 +692,19 @@ export function getTotalFixedBillsDue(miscCosts: MiscellaneousCosts): number {
     0
   );
   return Math.max(0, (stdTotal + customTotal) - getTotalFixedBillsPaidFromCash(miscCosts));
+}
+
+/**
+ * Returns the best default YYYY-MM-DD settlement date inside the active billing period.
+ */
+export function getSettlementDateForMonth(
+  yearMonth: string,
+  settings?: Pick<MessSettings, 'extendedMonths'>
+): string {
+  const today = new Date().toISOString().split('T')[0];
+  if (isSameMonth(today, yearMonth, settings)) {
+    return today;
+  }
+  return getBillingPeriod(yearMonth, settings).endDate;
 }
 

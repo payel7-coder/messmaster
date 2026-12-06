@@ -161,7 +161,18 @@ export default function DepositStatementModal({
       if (showBalanceCol && report) {
         const bSum = report.boardersReport.find(r => r.boarderId === b.id);
         if (bSum) {
-          msg += ` · ${bSum.balance >= 0 ? 'Surplus' : 'Due'} ৳${Math.abs(bSum.balance).toFixed(0)}`;
+          const isSettled =
+            Math.abs(bSum.balance) < 0.01 &&
+            (bSum.settlementStatus === 'due_settled' ||
+              bSum.settlementStatus === 'surplus_settled' ||
+              bSum.settlementStatus === 'settled');
+          if (isSettled) {
+            msg += bSum.settlementStatus === 'due_settled'
+              ? ` · Settled (Due Paid ৳${(bSum.duePaidAmount || 0).toFixed(0)})`
+              : ` · Settled (Surplus Paid ৳${(bSum.surplusRefundedAmount || 0).toFixed(0)})`;
+          } else {
+            msg += ` · ${bSum.balance >= 0 ? 'Surplus' : 'Due'} ৳${Math.abs(bSum.balance).toFixed(0)}`;
+          }
         }
       }
       msg += `\n`;
@@ -470,10 +481,18 @@ export default function DepositStatementModal({
                                   {bDeps.map(d => (
                                     <span
                                       key={d.id}
-                                      className="inline-flex items-center gap-1 bg-slate-100 border border-slate-200/80 px-1.5 py-0.5 rounded font-mono text-[10px]"
+                                      className={`inline-flex items-center gap-1 border px-1.5 py-0.5 rounded font-mono text-[10px] ${
+                                        d.settlementType === 'surplus_refund'
+                                          ? 'bg-teal-50 border-teal-200'
+                                          : d.settlementType === 'due_payment'
+                                            ? 'bg-emerald-50 border-emerald-200'
+                                            : 'bg-slate-100 border-slate-200/80'
+                                      }`}
                                     >
                                       <span className="text-slate-500">{d.date.slice(5)}</span>
-                                      <span className="font-bold text-slate-800">৳{d.amount}</span>
+                                      <span className="font-bold text-slate-800">
+                                        {d.amount < 0 ? '-' : ''}৳{Math.abs(d.amount)}
+                                      </span>
                                       {d.note && <span className="text-slate-500 font-sans">({d.note})</span>}
                                     </span>
                                   ))}
@@ -489,7 +508,18 @@ export default function DepositStatementModal({
                               <td className={`py-2 px-3 text-right font-mono tabular-nums font-bold ${
                                 !bSum ? 'text-slate-400' : bSum.balance >= 0 ? 'text-emerald-700' : 'text-rose-700'
                               }`}>
-                                {bSum ? `${bSum.balance >= 0 ? '+' : '-'}৳${Math.abs(bSum.balance).toFixed(0)}` : '—'}
+                                {!bSum
+                                  ? '—'
+                                  : Math.abs(bSum.balance) < 0.01 &&
+                                      (bSum.settlementStatus === 'due_settled' ||
+                                        bSum.settlementStatus === 'surplus_settled' ||
+                                        bSum.settlementStatus === 'settled')
+                                    ? bSum.settlementStatus === 'due_settled'
+                                      ? `Due Paid`
+                                      : bSum.settlementStatus === 'surplus_settled'
+                                        ? `Surplus Paid`
+                                        : 'Settled'
+                                    : `${bSum.balance >= 0 ? '+' : '-'}৳${Math.abs(bSum.balance).toFixed(0)}`}
                               </td>
                             )}
                           </tr>

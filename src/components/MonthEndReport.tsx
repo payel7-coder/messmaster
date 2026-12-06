@@ -20,13 +20,16 @@ import {
   History,
   CalendarCheck,
   Database,
-  AlertTriangle
+  AlertTriangle,
+  CheckCircle2,
+  RotateCcw
 } from 'lucide-react';
-import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport } from '../types';
+import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, BoarderSummary } from '../types';
 import { formatReadableMonth, formatReadableMonthWithPeriod } from '../utils';
 import PrintablePdfReportModal from './PrintablePdfReportModal';
 import BoarderMealSheetModal from './BoarderMealSheetModal';
 import DepositStatementModal from './DepositStatementModal';
+import BoarderSettlementModal, { BoarderSettlementSubmitPayload } from './BoarderSettlementModal';
 import { generateMonthlyReportPdf } from '../utils/pdfGenerator';
 
 interface MonthEndReportProps {
@@ -44,6 +47,8 @@ interface MonthEndReportProps {
   onRequireManagerLogin?: () => void;
   onOpenHandoverModal?: () => void;
   onSelectMonth?: (month: string) => void;
+  onMarkBoarderBalancePaid?: (payload: BoarderSettlementSubmitPayload) => void;
+  onUndoBoarderSettlement?: (boarderId: string) => void;
 }
 
 export default function MonthEndReport({
@@ -61,11 +66,14 @@ export default function MonthEndReport({
   onRequireManagerLogin,
   onOpenHandoverModal,
   onSelectMonth,
+  onMarkBoarderBalancePaid,
+  onUndoBoarderSettlement,
 }: MonthEndReportProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showPdfModal, setShowPdfModal] = useState(false);
   const [showMealSheetModal, setShowMealSheetModal] = useState(false);
   const [showDepositStatementModal, setShowDepositStatementModal] = useState(false);
+  const [settlingBoarder, setSettlingBoarder] = useState<BoarderSummary | null>(null);
   const [openHubMenu, setOpenHubMenu] = useState<'pdfs' | 'data' | null>(null);
   const hubMenuRef = useRef<HTMLDivElement>(null);
   const hasSpecialFeast = (report.totalSpecialMealCost || 0) > 0;
@@ -433,6 +441,50 @@ export default function MonthEndReport({
           </span>
         </div>
 
+        {/* Settlement Summary Strip */}
+        {(() => {
+          const totalUnpaidDues = report.boardersReport
+            .filter(r => r.balance < -0.01)
+            .reduce((s, r) => s + Math.abs(r.balance), 0);
+          const totalUnpaidSurplus = report.boardersReport
+            .filter(r => r.balance > 0.01)
+            .reduce((s, r) => s + r.balance, 0);
+          const totalDueCollected = report.boardersReport
+            .reduce((s, r) => s + (r.duePaidAmount || 0), 0);
+          const totalSurplusRefunded = report.boardersReport
+            .reduce((s, r) => s + (r.surplusRefundedAmount || 0), 0);
+
+          if (
+            totalUnpaidDues < 0.01 &&
+            totalUnpaidSurplus < 0.01 &&
+            totalDueCollected < 0.01 &&
+            totalSurplusRefunded < 0.01
+          ) {
+            return null;
+          }
+
+          return (
+            <div className="mb-4 grid grid-cols-2 lg:grid-cols-4 gap-2.5 print:hidden">
+              <div className="bg-rose-50/70 border border-rose-200/80 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-rose-800">Remaining Dues</span>
+                <span className="font-mono font-bold text-xs text-rose-700">৳ {totalUnpaidDues.toFixed(2)}</span>
+              </div>
+              <div className="bg-blue-50/70 border border-blue-200/80 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-blue-800">Remaining Surplus</span>
+                <span className="font-mono font-bold text-xs text-blue-700">৳ {totalUnpaidSurplus.toFixed(2)}</span>
+              </div>
+              <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-emerald-800">Due Collected</span>
+                <span className="font-mono font-bold text-xs text-emerald-700">৳ {totalDueCollected.toFixed(2)}</span>
+              </div>
+              <div className="bg-teal-50/70 border border-teal-200/80 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-teal-800">Surplus Paid</span>
+                <span className="font-mono font-bold text-xs text-teal-700">৳ {totalSurplusRefunded.toFixed(2)}</span>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Big Table */}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
@@ -519,13 +571,89 @@ export default function MonthEndReport({
                       <td className="p-3 text-right font-mono font-bold text-slate-800">৳ {bSum.totalCost.toFixed(2)}</td>
                       <td className="p-3 text-right font-mono font-bold text-blue-700">৳ {bSum.totalDeposit.toFixed(2)}</td>
                       <td className="p-3 text-right">
-                        <span className={`font-mono font-bold px-2 py-1 rounded text-[11px] ${
-                          bSum.balance >= 0 
-                            ? 'bg-blue-50 text-blue-800 border border-blue-100 print:bg-transparent print:border-none' 
-                            : 'bg-rose-50 text-rose-800 border border-rose-100 print:bg-transparent print:border-none'
-                        }`}>
-                          {bSum.balance >= 0 ? '+' : ''}৳ {bSum.balance.toFixed(2)} {bSum.balance >= 0 ? '(Refund)' : '(Due)'}
-                        </span>
+                        {(() => {
+                          const hasSettlement =
+                            (bSum.duePaidAmount || 0) > 0 || (bSum.surplusRefundedAmount || 0) > 0;
+                          const isSettled =
+                            Math.abs(bSum.balance) < 0.01 &&
+                            (bSum.settlementStatus === 'due_settled' ||
+                              bSum.settlementStatus === 'surplus_settled' ||
+                              bSum.settlementStatus === 'settled');
+
+                          return (
+                            <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                              {isSettled ? (
+                                <span className="inline-flex items-center gap-1 font-mono font-bold px-2 py-1 rounded text-[11px] bg-emerald-50 text-emerald-800 border border-emerald-200 print:bg-transparent print:border-none">
+                                  <CheckCircle2 className="w-3 h-3 text-emerald-600 print:hidden" />
+                                  {bSum.settlementStatus === 'due_settled'
+                                    ? `Due Paid (৳${(bSum.duePaidAmount || 0).toFixed(2)})`
+                                    : bSum.settlementStatus === 'surplus_settled'
+                                      ? `Surplus Paid (৳${(bSum.surplusRefundedAmount || 0).toFixed(2)})`
+                                      : 'Settled (৳0.00)'}
+                                </span>
+                              ) : (
+                                <span
+                                  className={`font-mono font-bold px-2 py-1 rounded text-[11px] ${
+                                    bSum.balance >= 0
+                                      ? 'bg-blue-50 text-blue-800 border border-blue-100 print:bg-transparent print:border-none'
+                                      : 'bg-rose-50 text-rose-800 border border-rose-100 print:bg-transparent print:border-none'
+                                  }`}
+                                >
+                                  {bSum.balance >= 0 ? '+' : ''}৳ {bSum.balance.toFixed(2)}{' '}
+                                  {bSum.balance >= 0 ? '(Refund)' : '(Due)'}
+                                </span>
+                              )}
+
+                              {!isSettled && (bSum.duePaidAmount || 0) > 0 && (
+                                <span className="text-[10px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded print:hidden">
+                                  Paid ৳{(bSum.duePaidAmount || 0).toFixed(0)}
+                                </span>
+                              )}
+                              {!isSettled && (bSum.surplusRefundedAmount || 0) > 0 && (
+                                <span className="text-[10px] font-mono font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded print:hidden">
+                                  Refunded ৳{(bSum.surplusRefundedAmount || 0).toFixed(0)}
+                                </span>
+                              )}
+
+                              {isManager && onMarkBoarderBalancePaid && Math.abs(bSum.balance) >= 0.01 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSettlingBoarder(bSum);
+                                  }}
+                                  className={`print:hidden text-[10px] font-bold px-2 py-1 rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                                    bSum.balance < 0
+                                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+                                      : 'bg-blue-600 hover:bg-blue-700 text-white border-blue-600'
+                                  }`}
+                                  title={
+                                    bSum.balance < 0
+                                      ? 'Mark this boarder due as paid'
+                                      : 'Mark this boarder surplus as paid/refunded'
+                                  }
+                                >
+                                  {bSum.balance < 0 ? 'Mark Paid' : 'Pay Surplus'}
+                                </button>
+                              )}
+
+                              {isManager && onUndoBoarderSettlement && hasSettlement && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onUndoBoarderSettlement(bSum.boarderId);
+                                  }}
+                                  className="print:hidden inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-1 rounded-md bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer transition-colors"
+                                  title="Undo payment settlement and restore balance"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>Undo</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                     
@@ -792,16 +920,68 @@ export default function MonthEndReport({
 
                 {/* Voucher Bottom Balance indicator and Signature line */}
                 <div className="mt-4 border-t border-slate-100 pt-3 flex flex-col gap-2 print:mt-2.5">
-                  <div className={`p-2 rounded flex justify-between items-center text-xs font-bold ${
-                    bSum.balance >= 0 
-                      ? 'bg-blue-50 text-blue-800 border border-blue-100 print:bg-transparent print:border-blue-300' 
-                      : 'bg-rose-50 text-rose-800 border border-rose-100 print:bg-transparent print:border-rose-300'
-                  }`}>
-                    <span>Net Closing:</span>
-                    <span className="font-mono uppercase font-bold text-sm">
-                      {bSum.balance >= 0 ? 'Surplus: ৳' : 'Due: ৳'}{Math.abs(bSum.balance).toFixed(2)}
-                    </span>
-                  </div>
+                  {(() => {
+                    const hasSettlement =
+                      (bSum.duePaidAmount || 0) > 0 || (bSum.surplusRefundedAmount || 0) > 0;
+                    const isSettled =
+                      Math.abs(bSum.balance) < 0.01 &&
+                      (bSum.settlementStatus === 'due_settled' ||
+                        bSum.settlementStatus === 'surplus_settled' ||
+                        bSum.settlementStatus === 'settled');
+
+                    return (
+                      <>
+                        <div
+                          className={`p-2 rounded flex justify-between items-center text-xs font-bold ${
+                            isSettled
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 print:bg-transparent print:border-emerald-300'
+                              : bSum.balance >= 0
+                                ? 'bg-blue-50 text-blue-800 border border-blue-100 print:bg-transparent print:border-blue-300'
+                                : 'bg-rose-50 text-rose-800 border border-rose-100 print:bg-transparent print:border-rose-300'
+                          }`}
+                        >
+                          <span>{isSettled ? 'Status:' : 'Net Closing:'}</span>
+                          <span className="font-mono uppercase font-bold text-sm">
+                            {isSettled
+                              ? bSum.settlementStatus === 'due_settled'
+                                ? `DUE PAID: ৳${(bSum.duePaidAmount || 0).toFixed(2)}`
+                                : bSum.settlementStatus === 'surplus_settled'
+                                  ? `SURPLUS PAID: ৳${(bSum.surplusRefundedAmount || 0).toFixed(2)}`
+                                  : 'SETTLED: ৳0.00'
+                              : `${bSum.balance >= 0 ? 'Surplus: ৳' : 'Due: ৳'}${Math.abs(bSum.balance).toFixed(2)}`}
+                          </span>
+                        </div>
+
+                        {isManager && (onMarkBoarderBalancePaid || onUndoBoarderSettlement) && (
+                          <div className="flex items-center justify-end gap-1.5 print:hidden">
+                            {onMarkBoarderBalancePaid && Math.abs(bSum.balance) >= 0.01 && (
+                              <button
+                                type="button"
+                                onClick={() => setSettlingBoarder(bSum)}
+                                className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-bold text-white cursor-pointer transition-colors ${
+                                  bSum.balance < 0
+                                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                                    : 'bg-blue-600 hover:bg-blue-700'
+                                }`}
+                              >
+                                {bSum.balance < 0 ? 'Mark Due Paid' : 'Mark Surplus Paid'}
+                              </button>
+                            )}
+                            {onUndoBoarderSettlement && hasSettlement && (
+                              <button
+                                type="button"
+                                onClick={() => onUndoBoarderSettlement(bSum.boarderId)}
+                                className="inline-flex items-center gap-1 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer transition-colors"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Undo Paid</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   {/* Signatures placeholders only on printed version to preserve space */}
                   <div className="hidden print:flex justify-between text-[8px] text-gray-400 font-bold mt-4">
@@ -941,6 +1121,21 @@ export default function MonthEndReport({
           deposits={deposits}
           settings={settings}
           report={report}
+        />
+      )}
+
+      {/* Boarder Due / Surplus Mark as Paid Modal - Manager Only */}
+      {isManager && onMarkBoarderBalancePaid && (
+        <BoarderSettlementModal
+          isOpen={Boolean(settlingBoarder)}
+          onClose={() => setSettlingBoarder(null)}
+          boarderSummary={settlingBoarder}
+          roomNo={boarders.find(b => b.id === settlingBoarder?.boarderId)?.roomNo}
+          settings={settings}
+          onConfirm={(payload) => {
+            onMarkBoarderBalancePaid(payload);
+            setSettlingBoarder(null);
+          }}
         />
       )}
 

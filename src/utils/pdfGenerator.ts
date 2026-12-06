@@ -188,8 +188,20 @@ export function generateMonthlyReportPdf(
     const bDetails = boarders.find(b => b.id === bSum.boarderId);
     const room = bDetails?.roomNo ? ` [${bDetails.roomNo}]` : '';
     const status = bDetails?.isActive ? '' : ' (Inactive)';
+    const isSettled =
+      Math.abs(bSum.balance) < 0.01 &&
+      (bSum.settlementStatus === 'due_settled' ||
+        bSum.settlementStatus === 'surplus_settled' ||
+        bSum.settlementStatus === 'settled');
     const balanceSign = bSum.balance >= 0 ? '+' : '';
     const statusNote = bSum.balance >= 0 ? 'Refund' : 'Due';
+    const balanceCellText = isSettled
+      ? bSum.settlementStatus === 'due_settled'
+        ? `Due Paid (৳${(bSum.duePaidAmount || 0).toFixed(2)})`
+        : bSum.settlementStatus === 'surplus_settled'
+          ? `Surplus Paid (৳${(bSum.surplusRefundedAmount || 0).toFixed(2)})`
+          : 'Settled (৳0.00)'
+      : `${balanceSign}৳ ${bSum.balance.toFixed(2)} (${statusNote})`;
 
     const row: string[] = [
       (index + 1).toString(),
@@ -203,7 +215,7 @@ export function generateMonthlyReportPdf(
     row.push(
       `৳ ${bSum.totalCost.toFixed(2)}`,
       `৳ ${bSum.totalDeposit.toFixed(2)}`,
-      `${balanceSign}৳ ${bSum.balance.toFixed(2)} (${statusNote})`,
+      balanceCellText,
       ''
     );
     return row;
@@ -652,7 +664,12 @@ export function generateMonthlyReportPdf(
       const y = topMargin + row * (slipHeight + rowGap);
 
       const bDetails = boarders.find(b => b.id === bSum.boarderId);
-      const isSurplus = bSum.balance >= 0;
+      const isSettled =
+        Math.abs(bSum.balance) < 0.01 &&
+        (bSum.settlementStatus === 'due_settled' ||
+          bSum.settlementStatus === 'surplus_settled' ||
+          bSum.settlementStatus === 'settled');
+      const isSurplus = isSettled || bSum.balance >= 0;
       const roomStr = bDetails?.roomNo || bSum.roomNo;
       const voucherNo = (index + 1).toString().padStart(2, '0');
       const bSpecialMeal = (bSum.specialMealCost || 0);
@@ -692,7 +709,16 @@ export function generateMonthlyReportPdf(
       doc.setFont('NotoSansBengali', 'bold');
       doc.setFontSize(5.2);
       doc.setTextColor(isSurplus ? 21 : 185, isSurplus ? 128 : 28, isSurplus ? 61 : 28);
-      doc.text(shapeBengaliText(isSurplus ? 'REFUNDABLE / CREDIT' : 'OUTSTANDING DUE'), x + slipWidth - 17.25, y + 10, { align: 'center' });
+      const badgeLabel = isSettled
+        ? bSum.settlementStatus === 'due_settled'
+          ? 'SETTLED · DUE PAID'
+          : bSum.settlementStatus === 'surplus_settled'
+            ? 'SETTLED · SURPLUS PAID'
+            : 'SETTLED'
+        : bSum.balance >= 0
+          ? 'REFUNDABLE / CREDIT'
+          : 'OUTSTANDING DUE';
+      doc.text(shapeBengaliText(badgeLabel), x + slipWidth - 17.25, y + 10, { align: 'center' });
 
       // Member Profile Info Strip
       let curY = y + 17.5;
@@ -786,7 +812,16 @@ export function generateMonthlyReportPdf(
       doc.setFont('NotoSansBengali', 'bold');
       doc.setFontSize(6.8);
       doc.setTextColor(isSurplus ? 21 : 185, isSurplus ? 128 : 28, isSurplus ? 61 : 28);
-      doc.text(shapeBengaliText(isSurplus ? 'Closing Refund (Credit):' : 'Net Amount Due (Payable):'), x + 4.5, curY + 6.5);
+      const voucherFooterLabel = isSettled
+        ? bSum.settlementStatus === 'due_settled'
+          ? `Settled (Due Paid ৳${(bSum.duePaidAmount || 0).toFixed(2)})`
+          : bSum.settlementStatus === 'surplus_settled'
+            ? `Settled (Surplus Paid ৳${(bSum.surplusRefundedAmount || 0).toFixed(2)})`
+            : 'Settled:'
+        : isSurplus
+          ? 'Closing Refund (Credit):'
+          : 'Net Amount Due (Payable):';
+      doc.text(shapeBengaliText(voucherFooterLabel), x + 4.5, curY + 6.5);
       doc.setFontSize(8.2);
       doc.text(shapeBengaliText(`৳ ${Math.abs(bSum.balance).toFixed(2)}`), x + slipWidth - 4.5, curY + 7, { align: 'right' });
 
@@ -1255,7 +1290,12 @@ export function generateSlipsOnlyPdf(
     const y = topMargin + row * (slipHeight + rowGap);
 
     const bDetails = boarders.find(b => b.id === bSum.boarderId);
-    const isSurplus = bSum.balance >= 0;
+    const isSettled =
+      Math.abs(bSum.balance) < 0.01 &&
+      (bSum.settlementStatus === 'due_settled' ||
+        bSum.settlementStatus === 'surplus_settled' ||
+        bSum.settlementStatus === 'settled');
+    const isSurplus = isSettled || bSum.balance >= 0;
     const roomStr = bDetails?.roomNo || bSum.roomNo;
     const voucherNo = (index + 1).toString().padStart(2, '0');
     const bSpecialMeal = (bSum.specialMealCost || 0);
@@ -1295,7 +1335,16 @@ export function generateSlipsOnlyPdf(
     doc.setFont('NotoSansBengali', 'bold');
     doc.setFontSize(5.2);
     doc.setTextColor(isSurplus ? 21 : 185, isSurplus ? 128 : 28, isSurplus ? 61 : 28);
-    doc.text(shapeBengaliText(isSurplus ? 'REFUNDABLE / CREDIT' : 'OUTSTANDING DUE'), x + slipWidth - 17.25, y + 10.3, { align: 'center' });
+    const slipBadgeLabel = isSettled
+      ? bSum.settlementStatus === 'due_settled'
+        ? 'SETTLED · DUE PAID'
+        : bSum.settlementStatus === 'surplus_settled'
+          ? 'SETTLED · SURPLUS PAID'
+          : 'SETTLED'
+      : bSum.balance >= 0
+        ? 'REFUNDABLE / CREDIT'
+        : 'OUTSTANDING DUE';
+    doc.text(shapeBengaliText(slipBadgeLabel), x + slipWidth - 17.25, y + 10.3, { align: 'center' });
 
     // Member Profile Info Strip
     let curY = y + 18;
@@ -1389,7 +1438,16 @@ export function generateSlipsOnlyPdf(
     doc.setFont('NotoSansBengali', 'bold');
     doc.setFontSize(6.8);
     doc.setTextColor(isSurplus ? 21 : 185, isSurplus ? 128 : 28, isSurplus ? 61 : 28);
-    doc.text(shapeBengaliText(isSurplus ? 'Closing Refund (Credit):' : 'Net Amount Due (Payable):'), x + 4.5, curY + 6.8);
+    const slipFooterLabel = isSettled
+      ? bSum.settlementStatus === 'due_settled'
+        ? `Settled (Due Paid ৳${(bSum.duePaidAmount || 0).toFixed(2)})`
+        : bSum.settlementStatus === 'surplus_settled'
+          ? `Settled (Surplus Paid ৳${(bSum.surplusRefundedAmount || 0).toFixed(2)})`
+          : 'Settled:'
+      : isSurplus
+        ? 'Closing Refund (Credit):'
+        : 'Net Amount Due (Payable):';
+    doc.text(shapeBengaliText(slipFooterLabel), x + 4.5, curY + 6.8);
     doc.setFontSize(8.5);
     doc.text(shapeBengaliText(`৳ ${Math.abs(bSum.balance).toFixed(2)}`), x + slipWidth - 4.5, curY + 7.2, { align: 'right' });
 
@@ -1497,7 +1555,12 @@ export function generatePersonalVoucherPdf(
     balance: 0,
   };
 
-  const isSurplus = summary.balance >= 0;
+  const isSettled =
+    Math.abs(summary.balance) < 0.01 &&
+    (summary.settlementStatus === 'due_settled' ||
+      summary.settlementStatus === 'surplus_settled' ||
+      summary.settlementStatus === 'settled');
+  const isSurplus = isSettled || summary.balance >= 0;
   const boarderDeposits = deposits.filter(d => d.boarderId === boarder.id && isSameMonth(d.date, report.month, settings));
 
   // Outer border
@@ -1549,7 +1612,16 @@ export function generatePersonalVoucherPdf(
   doc.setFont('NotoSansBengali', 'bold');
   doc.setFontSize(7);
   doc.setTextColor(isSurplus ? 21 : 185, isSurplus ? 128 : 28, isSurplus ? 61 : 28);
-  doc.text(shapeBengaliText(isSurplus ? 'CREDIT / REFUNDABLE' : 'OUTSTANDING DUE'), pageWidth - 30, curY - 0.2, { align: 'center' });
+  const personalBadgeText = isSettled
+    ? summary.settlementStatus === 'due_settled'
+      ? 'SETTLED · DUE PAID'
+      : summary.settlementStatus === 'surplus_settled'
+        ? 'SETTLED · SURPLUS PAID'
+        : 'SETTLED'
+    : summary.balance >= 0
+      ? 'CREDIT / REFUNDABLE'
+      : 'OUTSTANDING DUE';
+  doc.text(shapeBengaliText(personalBadgeText), pageWidth - 30, curY - 0.2, { align: 'center' });
 
   curY += 10.5;
 
@@ -1616,9 +1688,21 @@ export function generatePersonalVoucherPdf(
     body: shapeBengaliTableData(voucherBody),
     foot: shapeBengaliTableData([
       [
-        isSurplus ? 'Closing Refund / Credit (B - A)' : 'Net Amount Due to Pay (A - B)',
-        isSurplus ? 'Excess deposit will be refunded or adjusted' : 'Please settle with mess manager',
-        `${isSurplus ? '+' : '-'}৳ ${Math.abs(summary.balance).toFixed(2)}`,
+        isSettled
+          ? summary.settlementStatus === 'due_settled'
+            ? `Settled — Due Paid (৳${(summary.duePaidAmount || 0).toFixed(2)})`
+            : summary.settlementStatus === 'surplus_settled'
+              ? `Settled — Surplus Paid (৳${(summary.surplusRefundedAmount || 0).toFixed(2)})`
+              : 'Account Settled'
+          : isSurplus
+            ? 'Closing Refund / Credit (B - A)'
+            : 'Net Amount Due to Pay (A - B)',
+        isSettled
+          ? 'Month-end balance marked as paid'
+          : isSurplus
+            ? 'Excess deposit will be refunded or adjusted'
+            : 'Please settle with mess manager',
+        `${isSettled ? '' : isSurplus ? '+' : '-'}৳ ${Math.abs(summary.balance).toFixed(2)}`,
       ],
     ]),
     theme: 'plain',
@@ -1903,7 +1987,23 @@ export function generateBoardersDepositStatementPdf(
     if (showBalanceCol && report) {
       const bSum = report.boardersReport.find(r => r.boarderId === b.id);
       const bal = bSum ? bSum.balance : 0;
-      row.push(`${bal >= 0 ? '+' : '-'}৳ ${Math.abs(bal).toFixed(0)}`);
+      const isSettledDep =
+        bSum &&
+        Math.abs(bal) < 0.01 &&
+        (bSum.settlementStatus === 'due_settled' ||
+          bSum.settlementStatus === 'surplus_settled' ||
+          bSum.settlementStatus === 'settled');
+      if (isSettledDep && bSum) {
+        row.push(
+          bSum.settlementStatus === 'due_settled'
+            ? 'Due Paid'
+            : bSum.settlementStatus === 'surplus_settled'
+              ? 'Surplus Paid'
+              : 'Settled'
+        );
+      } else {
+        row.push(`${bal >= 0 ? '+' : '-'}৳ ${Math.abs(bal).toFixed(0)}`);
+      }
     }
 
     return row;

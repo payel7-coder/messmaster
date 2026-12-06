@@ -44,7 +44,7 @@ import {
   CalendarMinus,
   RotateCcw
 } from 'lucide-react';
-import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, CustomFixedBill, StandardFixedBillKey, SpecialMeal, MealBreakdown, QuickManagerAction } from '../types';
+import { Boarder, Deposit, DailyMealLog, BazaarCost, MiscellaneousCosts, MessSettings, MonthReport, CustomFixedBill, StandardFixedBillKey, SpecialMeal, MealBreakdown, QuickManagerAction, BoarderSummary } from '../types';
 import {
   getDatesInMonth,
   formatReadableDate,
@@ -69,6 +69,7 @@ import DepositStatementModal from './DepositStatementModal';
 import BreakfastAuditModal from './BreakfastAuditModal';
 import SpecialMealModal from './SpecialMealModal';
 import BoarderExtraBillsModal from './BoarderExtraBillsModal';
+import BoarderSettlementModal, { BoarderSettlementSubmitPayload } from './BoarderSettlementModal';
 import RecentActivitiesSection from './RecentActivitiesSection';
 import ManagerAnalyticsDashboard from './ManagerAnalyticsDashboard';
 import {
@@ -100,6 +101,8 @@ interface ManagerDashboardProps {
   initialTab?: TabType;
   pendingManagerAction?: { action: QuickManagerAction; nonce: number } | null;
   onOpenHandoverModal?: () => void;
+  onMarkBoarderBalancePaid?: (payload: BoarderSettlementSubmitPayload) => void;
+  onUndoBoarderSettlement?: (boarderId: string) => void;
 }
 
 type TabType = 'analytics' | 'meals' | 'bazaar' | 'deposits' | 'fixed' | 'boarders';
@@ -121,6 +124,8 @@ export default function ManagerDashboard({
   initialTab = 'meals',
   pendingManagerAction,
   onOpenHandoverModal,
+  onMarkBoarderBalancePaid,
+  onUndoBoarderSettlement,
 }: ManagerDashboardProps) {
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
   const [showPdfModal, setShowPdfModal] = useState(false);
@@ -129,6 +134,8 @@ export default function ManagerDashboard({
   const [showBreakfastAuditModal, setShowBreakfastAuditModal] = useState(false);
   const [showSpecialMealModal, setShowSpecialMealModal] = useState(false);
   const [showExtraBillsModal, setShowExtraBillsModal] = useState(false);
+  const [settlingBoarder, setSettlingBoarder] = useState<BoarderSummary | null>(null);
+  const [settlementFilter, setSettlementFilter] = useState<'all' | 'due' | 'surplus' | 'settled'>('all');
   const [showPinModal, setShowPinModal] = useState(false);
   const [dashboardPinInput, setDashboardPinInput] = useState(settings.managerPin || '1234');
   const [dashboardPinSuccess, setDashboardPinSuccess] = useState(false);
@@ -172,6 +179,12 @@ export default function ManagerDashboard({
         const el = document.getElementById(`tab-${action}`);
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }, 60);
+    } else if (action === 'settle-balances') {
+      setActiveTab('deposits');
+      setTimeout(() => {
+        const el = document.getElementById('boarder-settlement-panel');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
     } else if (action === 'meal-sheet-pdf') {
       setShowMealSheetModal(true);
     } else if (action === 'deposit-pdf') {
@@ -592,7 +605,7 @@ export default function ManagerDashboard({
   const handleOpenEditDeposit = (dep: Deposit) => {
     setEditingDeposit(dep);
     setEditDepositBoarderId(dep.boarderId);
-    setEditDepositAmount(String(dep.amount));
+    setEditDepositAmount(String(dep.settlementType === 'surplus_refund' ? Math.abs(dep.amount) : dep.amount));
     setEditDepositDate(dep.date);
     setEditDepositNote(dep.note || '');
   };
@@ -603,7 +616,7 @@ export default function ManagerDashboard({
 
     const amt = parseFloat(editDepositAmount);
     if (isNaN(amt) || amt <= 0) {
-      alert("Please enter a valid deposit amount greater than 0.");
+      alert("Please enter a valid amount greater than 0.");
       return;
     }
     if (!editDepositBoarderId) {
@@ -615,10 +628,12 @@ export default function ManagerDashboard({
       return;
     }
 
+    const signedAmt = editingDeposit.settlementType === 'surplus_refund' ? -Math.abs(amt) : amt;
+
     const updated: Deposit = {
       ...editingDeposit,
       boarderId: editDepositBoarderId,
-      amount: amt,
+      amount: signedAmt,
       date: editDepositDate,
       note: editDepositNote.trim() || undefined
     };
@@ -628,7 +643,7 @@ export default function ManagerDashboard({
     setEditingDeposit(null);
 
     const depositor = boarders.find(b => b.id === editDepositBoarderId);
-    setDepositSuccessMsg(`✓ Updated deposit for ${depositor?.name || 'Boarder'} (৳${amt.toLocaleString('en-IN')})`);
+    setDepositSuccessMsg(`✓ Updated ${editingDeposit.settlementType === 'surplus_refund' ? 'refund' : 'deposit'} for ${depositor?.name || 'Boarder'} (৳${Math.abs(signedAmt).toLocaleString('en-IN')})`);
     setTimeout(() => setDepositSuccessMsg(null), 5000);
   };
 
@@ -1494,6 +1509,22 @@ export default function ManagerDashboard({
 
                   <button
                     type="button"
+                    id="btn-manager-settle-balances"
+                    onClick={() => {
+                      setOpenHeaderMenu(null);
+                      setActiveTab('deposits');
+                      setTimeout(() => {
+                        document.getElementById('boarder-settlement-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 80);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 text-left hover:bg-emerald-50/70 cursor-pointer transition-colors"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="text-xs font-semibold text-slate-900">Settle Due / Surplus</span>
+                  </button>
+
+                  <button
+                    type="button"
                     id="btn-manager-quick-analytics"
                     onClick={() => {
                       setOpenHeaderMenu(null);
@@ -1706,6 +1737,20 @@ export default function ManagerDashboard({
                     {monthSpecialMeals.length}
                   </span>
                 )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenHeaderMenu(null);
+                  setActiveTab('deposits');
+                  setTimeout(() => {
+                    document.getElementById('boarder-settlement-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 80);
+                }}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-emerald-50 text-xs font-semibold text-slate-800 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Settle Due / Surplus</span>
               </button>
               <button
                 type="button"
@@ -3500,14 +3545,36 @@ export default function ManagerDashboard({
                 return visibleDeposits.map((dep) => {
                   const boarder = boarders.find(b => b.id === dep.boarderId);
                   const isCurrentMonth = isSameMonth(dep.date, settings.currentMonth, settings);
+                  const isDuePay = dep.settlementType === 'due_payment';
+                  const isSurplusPay = dep.settlementType === 'surplus_refund';
                   return (
                     <div key={dep.id} className="py-3 flex items-center justify-between gap-4 hover:bg-slate-50/50 px-2 rounded-lg transition-colors">
                       <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-blue-700 font-mono">৳ {dep.amount.toLocaleString('en-IN')}</span>
-                          <span className="text-xs font-semibold text-slate-800">
-                            by {boarder ? boarder.name : 'Unknown Boarder'}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`text-sm font-bold font-mono ${
+                              isSurplusPay
+                                ? 'text-amber-700'
+                                : isDuePay
+                                  ? 'text-emerald-700'
+                                  : 'text-blue-700'
+                            }`}
+                          >
+                            {dep.amount < 0 ? '-' : isDuePay ? '+' : ''}৳ {Math.abs(dep.amount).toLocaleString('en-IN')}
                           </span>
+                          <span className="text-xs font-semibold text-slate-800">
+                            {isSurplusPay ? 'refunded to' : 'by'} {boarder ? boarder.name : 'Unknown Boarder'}
+                          </span>
+                          {isDuePay && (
+                            <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.2 rounded font-semibold">
+                              Due Paid
+                            </span>
+                          )}
+                          {isSurplusPay && (
+                            <span className="text-[10px] bg-teal-50 text-teal-700 border border-teal-200 px-1.5 py-0.2 rounded font-semibold">
+                              Surplus Paid
+                            </span>
+                          )}
                           {!isCurrentMonth && (
                             <span className="text-[9px] bg-amber-50 text-amber-700 border border-amber-200 px-1.5 py-0.2 rounded font-medium">
                               Other Month
@@ -3542,6 +3609,214 @@ export default function ManagerDashboard({
                 });
               })()}
             </div>
+          </div>
+
+          {/* Boarder Due & Surplus Settlements Card */}
+          <div id="boarder-settlement-panel" className="lg:col-span-3 bg-white border border-slate-200 rounded-xl shadow-xs p-5 space-y-4">
+            {(() => {
+              const allSummaries = report.boardersReport;
+              const dueCount = allSummaries.filter(r => r.balance < -0.01).length;
+              const surplusCount = allSummaries.filter(r => r.balance > 0.01).length;
+              const settledCount = allSummaries.filter(
+                r =>
+                  Math.abs(r.balance) < 0.01 &&
+                  ((r.duePaidAmount || 0) > 0 || (r.surplusRefundedAmount || 0) > 0 || r.totalCost > 0)
+              ).length;
+              const totalDuesPending = allSummaries
+                .filter(r => r.balance < -0.01)
+                .reduce((s, r) => s + Math.abs(r.balance), 0);
+              const totalSurplusPending = allSummaries
+                .filter(r => r.balance > 0.01)
+                .reduce((s, r) => s + r.balance, 0);
+
+              const filteredSummaries = allSummaries.filter(r => {
+                if (settlementFilter === 'due') return r.balance < -0.01;
+                if (settlementFilter === 'surplus') return r.balance > 0.01;
+                if (settlementFilter === 'settled') {
+                  return (
+                    Math.abs(r.balance) < 0.01 &&
+                    ((r.duePaidAmount || 0) > 0 || (r.surplusRefundedAmount || 0) > 0)
+                  );
+                }
+                return true;
+              });
+
+              return (
+                <>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        <span>Mark Boarder Due or Surplus as Paid</span>
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Collect member dues or refund member surplus payouts for {formatReadableMonthWithPeriod(settings.currentMonth, settings)}. Updates Actual Cash in Hand automatically.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                      <span className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-bold">
+                        Dues: ৳{totalDuesPending.toFixed(0)} ({dueCount})
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 font-bold">
+                        Surplus: ৳{totalSurplusPending.toFixed(0)} ({surplusCount})
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+                        Settled: {settledCount}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Filter Pills */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50 text-xs">
+                      {[
+                        { id: 'all', label: `All (${allSummaries.length})` },
+                        { id: 'due', label: `Due (${dueCount})` },
+                        { id: 'surplus', label: `Surplus (${surplusCount})` },
+                        { id: 'settled', label: `Paid / Settled` },
+                      ].map(tab => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setSettlementFilter(tab.id as 'all' | 'due' | 'surplus' | 'settled')}
+                          className={`px-3 py-1 rounded-md font-semibold transition-colors cursor-pointer text-xs ${
+                            settlementFilter === tab.id
+                              ? 'bg-white text-slate-900 shadow-2xs'
+                              : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <span className="text-[11px] text-slate-500">
+                      Actual Cash in Hand: <strong className={`font-mono ${remainingCash >= 0 ? 'text-blue-700' : 'text-rose-700'}`}>৳{remainingCash.toLocaleString('en-IN')}</strong>
+                    </span>
+                  </div>
+
+                  {/* Boarders List */}
+                  {filteredSummaries.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-400 bg-slate-50/70 rounded-xl border border-dashed border-slate-200">
+                      No boarders match this filter.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
+                      {filteredSummaries.map((bSum) => {
+                        const bObj = boarders.find(b => b.id === bSum.boarderId);
+                        const hasSettlement =
+                          (bSum.duePaidAmount || 0) > 0 || (bSum.surplusRefundedAmount || 0) > 0;
+                        const isSettledViaAction =
+                          Math.abs(bSum.balance) < 0.01 &&
+                          (bSum.settlementStatus === 'due_settled' ||
+                            bSum.settlementStatus === 'surplus_settled' ||
+                            bSum.settlementStatus === 'settled');
+                        const isZeroBalance = Math.abs(bSum.balance) < 0.01;
+                        const isDue = bSum.balance < -0.01;
+
+                        return (
+                          <div
+                            key={bSum.boarderId}
+                            className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white hover:bg-slate-50/60 transition-colors"
+                          >
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-bold text-slate-900">{bSum.boarderName}</span>
+                                {(bObj?.roomNo || bSum.roomNo) && (
+                                  <span className="text-[10px] font-mono font-semibold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
+                                    {bObj?.roomNo || bSum.roomNo}
+                                  </span>
+                                )}
+                                {bObj && !bObj.isActive && (
+                                  <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded">
+                                    Inactive
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 font-mono">
+                                Charged: ৳{bSum.totalCost.toFixed(2)} · Net Dep: ৳{bSum.totalDeposit.toFixed(2)}
+                                {(bSum.duePaidAmount || 0) > 0 && (
+                                  <span className="text-emerald-700 font-semibold">
+                                    {' '}· Due Paid: ৳{(bSum.duePaidAmount || 0).toFixed(2)}
+                                  </span>
+                                )}
+                                {(bSum.surplusRefundedAmount || 0) > 0 && (
+                                  <span className="text-teal-700 font-semibold">
+                                    {' '}· Refunded: ৳{(bSum.surplusRefundedAmount || 0).toFixed(2)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                              {isSettledViaAction ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold font-mono">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>
+                                    {bSum.settlementStatus === 'due_settled'
+                                      ? `Due Paid (৳${(bSum.duePaidAmount || 0).toFixed(2)})`
+                                      : bSum.settlementStatus === 'surplus_settled'
+                                        ? `Surplus Paid (৳${(bSum.surplusRefundedAmount || 0).toFixed(2)})`
+                                        : 'Settled'}
+                                  </span>
+                                </span>
+                              ) : isZeroBalance ? (
+                                <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-xs font-bold font-mono">
+                                  Balanced (৳0.00)
+                                </span>
+                              ) : (
+                                <span
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-bold font-mono border ${
+                                    isDue
+                                      ? 'bg-rose-50 border-rose-200 text-rose-800'
+                                      : 'bg-blue-50 border-blue-200 text-blue-800'
+                                  }`}
+                                >
+                                  {isDue ? 'Due: ' : 'Surplus: '}৳{Math.abs(bSum.balance).toFixed(2)}
+                                </span>
+                              )}
+
+                              {onMarkBoarderBalancePaid && !isZeroBalance && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSettlingBoarder(bSum)}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold text-white cursor-pointer transition-colors whitespace-nowrap ${
+                                    isDue
+                                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                                      : 'bg-blue-600 hover:bg-blue-700'
+                                  }`}
+                                >
+                                  {isDue
+                                    ? (bSum.duePaidAmount || 0) > 0
+                                      ? 'Pay Rest Due'
+                                      : 'Mark Due Paid'
+                                    : (bSum.surplusRefundedAmount || 0) > 0
+                                      ? 'Pay Rest Surplus'
+                                      : 'Mark Surplus Paid'}
+                                </button>
+                              )}
+
+                              {onUndoBoarderSettlement && hasSettlement && (
+                                <button
+                                  type="button"
+                                  onClick={() => onUndoBoarderSettlement(bSum.boarderId)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 cursor-pointer transition-colors"
+                                  title="Undo payment settlement and restore balance"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <span>Undo</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
         </div>
@@ -4486,6 +4761,21 @@ export default function ManagerDashboard({
         settings={settings}
         setSettings={setSettings}
       />
+
+      {/* Boarder Due / Surplus Mark as Paid Modal */}
+      {onMarkBoarderBalancePaid && (
+        <BoarderSettlementModal
+          isOpen={Boolean(settlingBoarder)}
+          onClose={() => setSettlingBoarder(null)}
+          boarderSummary={settlingBoarder}
+          roomNo={boarders.find(b => b.id === settlingBoarder?.boarderId)?.roomNo}
+          settings={settings}
+          onConfirm={(payload) => {
+            onMarkBoarderBalancePaid(payload);
+            setSettlingBoarder(null);
+          }}
+        />
+      )}
 
       {/* Quick Security PIN Modal */}
       {showPinModal && createPortal(

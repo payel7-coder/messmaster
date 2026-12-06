@@ -11,10 +11,13 @@ export interface Boarder {
 export interface Deposit {
   id: string;
   boarderId: string;
-  amount: number; // in Taka
+  amount: number; // in Taka (positive for deposits/due payments, negative for surplus refunds or carry-forward dues)
   date: string; // YYYY-MM-DD
   note?: string; // e.g. Cash, bKash, Rocket
   createdAt?: string; // ISO timestamp for audit log
+  settlementType?: 'due_payment' | 'surplus_refund'; // Marks due collection or surplus refund payout
+  settlementMonth?: string; // YYYY-MM billing month being settled
+  settlementMethod?: string; // e.g. Cash, bKash, Nagad, Rocket, Bank
 }
 
 export interface MealBreakdown {
@@ -176,6 +179,10 @@ export interface BoarderSummary {
   totalCost: number;
   totalDeposit: number;
   balance: number; // deposit - totalCost (positive is surplus, negative is due)
+  regularDeposit?: number; // non-settlement deposits total
+  duePaidAmount?: number; // due payments collected in this period
+  surplusRefundedAmount?: number; // surplus refunds paid out in this period
+  settlementStatus?: 'none' | 'due_settled' | 'surplus_settled' | 'partial_due' | 'partial_surplus' | 'settled';
 }
 
 export interface MonthReport {
@@ -200,6 +207,7 @@ export type QuickManagerAction =
   | 'meals'
   | 'bazaar'
   | 'deposits'
+  | 'settle-balances'
   | 'fixed'
   | 'boarders'
   | 'analytics'

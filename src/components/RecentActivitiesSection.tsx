@@ -39,7 +39,7 @@ interface UnifiedActivity {
   title: string;
   subtitle: string;
   badgeText: string;
-  badgeStyle: 'emerald' | 'blue';
+  badgeStyle: 'emerald' | 'blue' | 'amber';
   note?: string;
   roomNo?: string;
   boarderName?: string;
@@ -105,16 +105,26 @@ export default function RecentActivitiesSection({
       const parsedTime = dep.createdAt ? new Date(dep.createdAt).getTime() : new Date(`${dep.date}T12:00:00`).getTime();
       const timestampDisplay = formatFriendlyTimestamp(dep.date, dep.createdAt);
 
+      const isSurplusRefund = dep.settlementType === 'surplus_refund' || dep.amount < 0;
+      const isDuePayment = dep.settlementType === 'due_payment';
+      const absAmountStr = Math.abs(dep.amount).toLocaleString('en-IN');
+
       list.push({
         id: `act_dep_${dep.id}`,
         type: 'deposit',
         dateStr: dep.date,
         rawTimestamp: isNaN(parsedTime) ? 0 : parsedTime,
         timestampDisplay,
-        title: `Deposit received: +৳${dep.amount.toLocaleString('en-IN')}`,
-        subtitle: `Deposited by ${boarderName}${roomNo ? ` (${roomNo})` : ''}`,
-        badgeText: `+৳${dep.amount.toLocaleString('en-IN')}`,
-        badgeStyle: 'emerald',
+        title: isSurplusRefund
+          ? `Surplus refunded: -৳${absAmountStr}`
+          : isDuePayment
+            ? `Due settled: +৳${absAmountStr}`
+            : `Deposit received: +৳${absAmountStr}`,
+        subtitle: isSurplusRefund
+          ? `Refunded to ${boarderName}${roomNo ? ` (${roomNo})` : ''}`
+          : `${isDuePayment ? 'Paid' : 'Deposited'} by ${boarderName}${roomNo ? ` (${roomNo})` : ''}`,
+        badgeText: isSurplusRefund ? `-৳${absAmountStr}` : `+৳${absAmountStr}`,
+        badgeStyle: isSurplusRefund ? 'amber' : 'emerald',
         note: dep.note,
         roomNo,
         boarderName,
@@ -436,9 +446,11 @@ export default function RecentActivitiesSection({
                     {/* Right: Amount/Meals Badge & Quick Audit Action */}
                     <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pl-11 sm:pl-0">
                       <div className={`px-2.5 py-1 rounded-xl text-xs font-extrabold border ${
-                        isDeposit
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          : 'bg-blue-50 text-blue-800 border-blue-200'
+                        act.badgeStyle === 'amber'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : isDeposit
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-blue-50 text-blue-800 border-blue-200'
                       }`}>
                         {act.badgeText}
                       </div>

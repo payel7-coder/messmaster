@@ -27,6 +27,7 @@ import {
   AlertTriangle,
   CalendarPlus,
   CalendarMinus,
+  CheckCircle2,
 } from 'lucide-react';
 import { Boarder, QuickManagerAction } from '../types';
 
@@ -679,6 +680,14 @@ export default function RoleSelector({
                       >
                         <DollarSign className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                         <span>+ Deposit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMobileQuickAction('settle-balances')}
+                        className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-50 text-xs font-semibold text-emerald-800 cursor-pointer text-left"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>Settle Due/Surplus</span>
                       </button>
                       <button
                         type="button"

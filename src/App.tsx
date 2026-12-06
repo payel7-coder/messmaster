@@ -54,6 +54,7 @@ import {
   subscribeToFirestoreUpdates, 
   syncSettingsToFirestore,
   syncDepositToFirestore,
+  deleteDepositFromFirestore,
   syncMiscCostsToFirestore,
   seedFirestore,
   clearBrowserLocalStorageCache,
@@ -76,6 +77,7 @@ import ManagerLoginModal from './components/ManagerLoginModal';
 import CloudSyncModal from './components/CloudSyncModal';
 import WipeDataModal from './components/WipeDataModal';
 import MonthCloseHandoverModal from './components/MonthCloseHandoverModal';
+import { BoarderSettlementSubmitPayload } from './components/BoarderSettlementModal';
 
 type NavTab = 'dashboard' | 'analytics' | 'report' | 'settings';
 
@@ -824,6 +826,67 @@ export default function App() {
     setTimeout(() => setCloudToast(null), 6000);
   };
 
+  // --- Boarder Due / Surplus Settlement Handlers ---
+  const handleMarkBoarderBalancePaid = (payload: BoarderSettlementSubmitPayload) => {
+    const signedAmount =
+      payload.type === 'due_payment'
+        ? Number(Math.abs(payload.amount).toFixed(2))
+        : Number((-Math.abs(payload.amount)).toFixed(2));
+
+    const newDep: Deposit = {
+      id: `settle_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      boarderId: payload.boarderId,
+      amount: signedAmount,
+      date: payload.date,
+      note: payload.note,
+      createdAt: new Date().toISOString(),
+      settlementType: payload.type,
+      settlementMonth: settings.currentMonth,
+      settlementMethod: payload.method,
+    };
+
+    setDeposits(prev => {
+      const updated = [newDep, ...prev];
+      localStorage.setItem('mess_deposits', JSON.stringify(updated));
+      return updated;
+    });
+    syncDepositToFirestore(newDep);
+
+    const targetBoarder = boarders.find(b => b.id === payload.boarderId);
+    const label = payload.type === 'due_payment' ? 'Due marked as paid' : 'Surplus marked as refunded';
+    setCloudToast({
+      message: `${label} (৳${Math.abs(signedAmount).toFixed(2)} via ${payload.method}) for ${targetBoarder?.name || 'Boarder'}.`,
+      type: 'success',
+    });
+    setTimeout(() => setCloudToast(null), 5000);
+  };
+
+  const handleUndoBoarderSettlement = (boarderId: string) => {
+    const activeBillingMonth = settings.currentMonth;
+    const toRemove = deposits.filter(
+      d =>
+        d.boarderId === boarderId &&
+        Boolean(d.settlementType) &&
+        (d.settlementMonth === activeBillingMonth || isSameMonth(d.date, activeBillingMonth, settings))
+    );
+    if (toRemove.length === 0) return;
+
+    const removeIds = new Set(toRemove.map(d => d.id));
+    setDeposits(prev => {
+      const updated = prev.filter(d => !removeIds.has(d.id));
+      localStorage.setItem('mess_deposits', JSON.stringify(updated));
+      return updated;
+    });
+    toRemove.forEach(dep => deleteDepositFromFirestore(dep.id));
+
+    const targetBoarder = boarders.find(b => b.id === boarderId);
+    setCloudToast({
+      message: `Reverted settlement entry for ${targetBoarder?.name || 'Boarder'}. Balance restored.`,
+      type: 'info',
+    });
+    setTimeout(() => setCloudToast(null), 5000);
+  };
+
   // --- Quick Action Dispatcher (from Mobile Menu Bar / Shortcuts) ---
   const handleQuickManagerAction = (action: QuickManagerAction) => {
     if (!isManagerAuthenticated) {
@@ -1058,6 +1121,8 @@ export default function App() {
                   report={report}
                   pendingManagerAction={pendingManagerAction}
                   onOpenHandoverModal={() => setShowHandoverModal(true)}
+                  onMarkBoarderBalancePaid={handleMarkBoarderBalancePaid}
+                  onUndoBoarderSettlement={handleUndoBoarderSettlement}
                 />
               ) : (
                 /* Interactive Professional Manager Authentication Portal */
@@ -1367,6 +1432,8 @@ export default function App() {
               onRequireManagerLogin={handleRequireManagerLogin}
               onOpenHandoverModal={() => setShowHandoverModal(true)}
               onSelectMonth={(m) => handleUpdateSettings({ currentMonth: m })}
+              onMarkBoarderBalancePaid={handleMarkBoarderBalancePaid}
+              onUndoBoarderSettlement={handleUndoBoarderSettlement}
             />
           )}
 
